@@ -42,7 +42,7 @@ export function CreateVideo() {
   const [title, setTitle] = useState('');
   const [length, setLength] = useState('5 mins');
   const [voice, setVoice] = useState(() => loadSettings().voice);
-  const [niche, setNiche] = useState('Storytelling');
+  const [niche, setNiche] = useState('Islamic History');
   const [thumbnailUrl, setThumbnailUrl] = useState('');
   const [phase, setPhase] = useState<Phase>('idle');
   const [error, setError] = useState('');
@@ -164,10 +164,8 @@ export function CreateVideo() {
             <div>
               <label htmlFor="niche" className="mb-1.5 block text-sm font-medium text-slate-300">Video Niche</label>
               <select id="niche" value={niche} onChange={(e) => setNiche(e.target.value)} className="input-dark appearance-none">
-                <option>Storytelling</option>
-                <option>Facts</option>
-                <option>Tech</option>
-                <option>Horror</option>
+                <option>Islamic History</option>
+                <option>Moral Stories</option>
               </select>
             </div>
           </div>

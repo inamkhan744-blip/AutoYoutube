@@ -6,10 +6,11 @@ The script reads the JSON payload produced by the web app
 ``thumbnailUrl``) and:
 
 1. synthesises the narration with edge-tts and writes word-timed subtitles,
-2. downloads the Pixabay stock clips with requests,
-3. stitches the clips with moviepy, looping / cutting them to the narration
-   length,
-4. muxes the narration over the stitched video,
+2. downloads the Pixabay stock clips (Islamic-themed footage) with requests,
+3. stitches the clips with moviepy with a subtle Ken Burns zoom, looping /
+   cutting them to the narration length,
+4. muxes the narration over the stitched video (no background music — the
+   Urdu voiceover is the only audio bed),
 5. burns the Urdu subtitles into the video with ffmpeg,
 6. downloads the thumbnail when one is provided,
 7. uploads the result to YouTube with the supplied SEO metadata.
@@ -40,7 +41,7 @@ from urllib.parse import urlparse
 
 import requests
 from edge_tts import Communicate
-from moviepy import AudioFileClip, VideoFileClip, concatenate_videoclips
+from moviepy import AudioFileClip, CompositeVideoClip, VideoFileClip, concatenate_videoclips
 
 SCOPES = ["https://www.googleapis.com/auth/youtube.upload"]
 DEFAULT_VOICE = "ur-PK-AsadNeural"
@@ -51,6 +52,8 @@ DEFAULT_CLIENT_SECRETS = "client_secrets.json"
 DEFAULT_TOKEN_FILE = "token.pickle"
 TARGET_SIZE = (1280, 720)
 TARGET_FPS = 30
+# Subtle cinematic push-in / pull-out (Ken Burns). Kept gentle on purpose.
+KEN_BURNS_ZOOM = 0.08
 REQUEST_TIMEOUT = 60
 REQUEST_HEADERS = {"User-Agent": "AutoTube/1.0 (video automation)"}
 REQUIRED_FIELDS = ("script", "title", "videoUrls")
@@ -251,6 +254,26 @@ def _fit_to_frame(clip: VideoFileClip) -> VideoFileClip:
     )
 
 
+def _ken_burns(clip: VideoFileClip, index: int) -> VideoFileClip:
+    """Add a slow alternating zoom, rendered inside a fixed 1280x720 canvas."""
+    duration = float(clip.duration or 0)
+    if duration <= 0:
+        return clip
+
+    # Even clips zoom in, odd clips zoom out, so the sequence never feels static.
+    if index % 2 == 0:
+        start, end = 1.0, 1.0 + KEN_BURNS_ZOOM
+    else:
+        start, end = 1.0 + KEN_BURNS_ZOOM, 1.0
+
+    def factor(t: float) -> float:
+        progress = min(max(t / duration, 0.0), 1.0)
+        return start + (end - start) * progress
+
+    zoomed = clip.resized(factor)
+    return CompositeVideoClip([zoomed.with_position("center")], size=TARGET_SIZE).with_duration(duration)
+
+
 def build_video(clip_paths: list[Path], audio_path: Path, out_path: Path) -> Path:
     """Stitch clips to the narration length and mux the narration on top."""
     audio = AudioFileClip(str(audio_path))
@@ -265,7 +288,7 @@ def build_video(clip_paths: list[Path], audio_path: Path, out_path: Path) -> Pat
         for path in clip_paths:
             clip = VideoFileClip(str(path))
             if clip.duration and clip.duration > 0:
-                sources.append(_fit_to_frame(clip).without_audio())
+                sources.append(_ken_burns(_fit_to_frame(clip).without_audio(), len(sources)))
             else:
                 clip.close()
         if not sources:
@@ -279,6 +302,7 @@ def build_video(clip_paths: list[Path], audio_path: Path, out_path: Path) -> Pat
         repeats = max(1, ceil(narration_length / sequence.duration))
         looped = sequence if repeats == 1 else concatenate_videoclips([sequence] * repeats, method="compose")
 
+        # Narration only: the stock clips are muted and no music bed is added.
         final = looped.subclipped(0, narration_length).with_audio(audio)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         log(f"Writing {out_path} ({narration_length:.1f}s)")
