@@ -10,7 +10,8 @@ export interface Clip {
 
 export interface AppSettings {
   geminiKey: string;
-  pexelsKey: string;
+  pixabayKey: string;
+  geminiModel: string;
   youtubeClientId: string;
   youtubeClientSecret: string;
   autoUpload: boolean;
@@ -34,9 +35,17 @@ export interface StoredVideo {
 const SETTINGS_KEY = 'autotube:settings';
 const VIDEOS_KEY = 'autotube:videos';
 
+export const GEMINI_MODELS = [
+  { id: 'gemini-1.5-flash', label: 'Gemini 1.5 Flash' },
+  { id: 'gemini-1.5-pro', label: 'Gemini 1.5 Pro' },
+  { id: 'gemini-1.0-pro', label: 'Gemini 1.0 Pro (retired by Google)' },
+  { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash (current)' },
+];
+
 const defaultSettings: AppSettings = {
   geminiKey: '',
-  pexelsKey: '',
+  pixabayKey: '',
+  geminiModel: 'gemini-1.5-flash',
   youtubeClientId: '',
   youtubeClientSecret: '',
   autoUpload: true,

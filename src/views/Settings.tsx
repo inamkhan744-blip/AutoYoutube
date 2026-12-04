@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { KeyRound, Clock, Check, Zap, AlertTriangle } from 'lucide-react';
+import { KeyRound, Clock, Check, Zap, AlertTriangle, Cpu } from 'lucide-react';
 import { Toggle } from '@/components/ui';
-import { loadSettings, saveSettings } from '@/lib/storage';
+import { loadSettings, saveSettings, GEMINI_MODELS } from '@/lib/storage';
 import type { AppSettings } from '@/lib/storage';
 
 interface FieldProps {
@@ -54,7 +54,7 @@ export function Settings() {
       <div className="flex items-start gap-3 rounded-xl border border-amber-400/20 bg-amber-400/5 p-4">
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
         <p className="text-xs leading-relaxed text-amber-200/80">
-          Your keys are stored in this browser only (localStorage) and sent directly to Gemini and Pexels when you
+          Your keys are stored in this browser only (localStorage) and sent directly to Gemini and Pixabay when you
           generate a video. For personal use this is fine — just avoid saving them on shared computers.
         </p>
       </div>
@@ -63,10 +63,10 @@ export function Settings() {
       <section className="card p-6">
         <div className="mb-5 flex items-center gap-3">
           <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-500/20 bg-emerald-500/10">
-            <KeyRound className="h-[18px] w-[18px] text-emerald-400" />
+            <Cpu className="h-[18px] w-[18px] text-emerald-400" />
           </span>
           <div>
-            <h2 className="text-sm font-semibold text-white">API Keys</h2>
+            <h2 className="text-sm font-semibold text-white">AI Model &amp; API Keys</h2>
             <p className="text-xs text-slate-500">Used directly from your browser when generating videos.</p>
           </div>
         </div>
@@ -79,12 +79,30 @@ export function Settings() {
             placeholder="AIza..."
           />
           <Field
-            label="Pexels API Key"
-            hint="Fetches stock footage. Get a free key at pexels.com/api"
-            value={settings.pexelsKey}
-            onChange={(v) => set('pexelsKey', v)}
-            placeholder="Your Pexels API key"
+            label="Pixabay API Key"
+            hint="Fetches stock footage. Get a free key at pixabay.com/api/documentation"
+            value={settings.pixabayKey}
+            onChange={(v) => set('pixabayKey', v)}
+            placeholder="Your Pixabay API key"
           />
+          <div>
+            <label htmlFor="gemini-model" className="mb-1.5 block text-sm font-medium text-slate-300">
+              Gemini Model
+            </label>
+            <select
+              id="gemini-model"
+              value={settings.geminiModel}
+              onChange={(e) => set('geminiModel', e.target.value)}
+              className="input-dark appearance-none"
+            >
+              {GEMINI_MODELS.map((m) => (
+                <option key={m.id} value={m.id}>{m.label}</option>
+              ))}
+            </select>
+            <p className="mt-1.5 text-xs text-slate-500">
+              Used to write your scripts. Switch here if Google retires a model.
+            </p>
+          </div>
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
             <Field
               label="YouTube API Client ID"

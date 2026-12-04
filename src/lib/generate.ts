@@ -15,33 +15,24 @@ Respond ONLY with a JSON object in exactly this shape:
 {"script": "<the full voiceover script as plain paragraphs>", "keywords": ["<keyword 1>", "<keyword 2>"]}
 Do not wrap the JSON in markdown code fences.`;
 
-function friendlyGeminiError(status: number): string {
-  if (status === 400 || status === 403) {
-    return 'Your Gemini API key looks invalid or unauthorized. Check it on the Settings page.';
-  }
-  if (status === 429) {
-    return 'Gemini rate limit reached. Wait a minute and try again.';
-  }
-  return `Gemini request failed (${status}).`;
-}
-
 export async function generateScriptVideo(opts: {
   topic: string;
   voice: string;
   niche: string;
   geminiKey: string;
-  pexelsKey: string;
+  pixabayKey: string;
+  geminiModel: string;
   onStage?: (stage: 'script' | 'footage') => void;
 }): Promise<GenerationResult> {
-  const { topic, voice, niche, geminiKey, pexelsKey, onStage } = opts;
+  const { topic, voice, niche, geminiKey, pixabayKey, geminiModel, onStage } = opts;
 
   if (!geminiKey) throw new Error('No Gemini API key found. Add one on the Settings page first.');
-  if (!pexelsKey) throw new Error('No Pexels API key found. Add one on the Settings page first.');
+  if (!pixabayKey) throw new Error('No Pixabay API key found. Add one on the Settings page first.');
 
   // --- Step 1: Gemini script ---
   onStage?.('script');
   const geminiRes = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent?key=${encodeURIComponent(geminiKey)}`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -62,12 +53,31 @@ export async function generateScriptVideo(opts: {
   );
 
   if (!geminiRes.ok) {
-    throw new Error(friendlyGeminiError(geminiRes.status));
+    if (geminiRes.status === 404) {
+      throw new Error(
+        'The selected Gemini model was not found (it may have been retired by Google). Pick a different model on the Settings page.',
+      );
+    }
+    if (geminiRes.status === 400 || geminiRes.status === 403) {
+      throw new Error('Your Gemini API key looks invalid or unauthorized. Check it on the Settings page.');
+    }
+    if (geminiRes.status === 429) {
+      throw new Error('Gemini rate limit reached. Wait a minute and try again.');
+    }
+    throw new Error(`Gemini request failed (${geminiRes.status}).`);
   }
 
-  const geminiJson = await geminiJson_await(geminiRes);
-  const rawText: string | undefined = geminiJson?.candidates?.[0]?.content?.parts
-    ?.map((p: { text?: string }) => p.text ?? '')
+  let geminiJson: unknown;
+  try {
+    geminiJson = await geminiRes.json();
+  } catch {
+    throw new Error('Gemini returned an unreadable response.');
+  }
+
+  const rawText: string | undefined = (geminiJson as {
+    candidates?: { content?: { parts?: { text?: string }[] } }[];
+  })?.candidates?.[0]?.content?.parts
+    ?.map((p) => p.text ?? '')
     .join('');
 
   if (!rawText || !rawText.trim()) {
@@ -87,58 +97,40 @@ export async function generateScriptVideo(opts: {
     : [];
   const queries = keywords.length > 0 ? keywords : topic.toLowerCase().split(/\s+/).slice(0, 3);
 
-  // --- Step 2: Pexels clips ---
+  // --- Step 2: Pixabay clips ---
   onStage?.('footage');
-  const clips = await fetchClips(queries, pexelsKey);
+  const clips = await fetchClips(queries, pixabayKey);
 
   return { script, keywords: queries, clips };
 }
 
-async function geminiJson_await(res: Response) {
-  try {
-    return await res.json();
-  } catch {
-    throw new Error('Gemini returned an unreadable response.');
-  }
-}
-
-async function fetchClips(queries: string[], pexelsKey: string): Promise<Clip[]> {
+async function fetchClips(queries: string[], pixabayKey: string): Promise<Clip[]> {
   const clips: Clip[] = [];
   for (const q of queries.slice(0, 5)) {
     if (clips.length >= 5) break;
     try {
       const res = await fetch(
-        `https://api.pexels.com/videos/search?query=${encodeURIComponent(q)}&per_page=3&orientation=landscape`,
-        { headers: { Authorization: pexelsKey } },
+        `https://pixabay.com/api/videos/?key=${encodeURIComponent(pixabayKey)}&q=${encodeURIComponent(q)}&per_page=3&safesearch=true`,
       );
-      if (res.status === 401 || res.status === 403) {
-        throw new Error('Your Pexels API key looks invalid. Check it on the Settings page.');
-      }
       if (!res.ok) continue;
       const json = await res.json();
-      const videos = Array.isArray(json?.videos) ? json.videos : [];
-      for (const v of videos) {
+      const hits = Array.isArray(json?.hits) ? json.hits : [];
+      for (const hit of hits) {
         if (clips.length >= 5) break;
-        const files = Array.isArray(v?.video_files) ? v.video_files : [];
-        const best =
-          files
-            .filter((f: { file_type?: string; link?: string }) => f?.file_type === 'video/mp4' && typeof f?.link === 'string')
-            .sort((a: { width?: number }, b: { width?: number }) => (b.width ?? 0) - (a.width ?? 0))
-            .find((f: { width?: number }) => (f.width ?? 0) <= 1920) ?? null;
-        if (best) {
-          clips.push({
-            id: v.id,
-            duration: typeof v.duration === 'number' ? v.duration : 0,
-            image: typeof v.image === 'string' ? v.image : '',
-            url: best.link,
-            quality: typeof best.quality === 'string' ? best.quality : 'hd',
-            width: best.width ?? 0,
-            height: best.height ?? 0,
-          });
-        }
+        const variants = hit?.videos ?? {};
+        const chosen = variants.medium ?? variants.small ?? null;
+        if (!chosen || typeof chosen.url !== 'string') continue;
+        clips.push({
+          id: typeof hit.id === 'number' ? hit.id : Math.random(),
+          duration: typeof hit.duration === 'number' ? hit.duration : 0,
+          image: '',
+          url: chosen.url,
+          quality: variants.medium ? 'medium' : 'small',
+          width: chosen.width ?? 0,
+          height: chosen.height ?? 0,
+        });
       }
-    } catch (err) {
-      if (err instanceof Error && err.message.includes('Pexels API key')) throw err;
+    } catch {
       // skip failed query, try next keyword
     }
   }

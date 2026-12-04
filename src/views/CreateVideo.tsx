@@ -55,11 +55,11 @@ export function CreateVideo() {
     setResult(null);
 
     const settings = loadSettings();
-    if (!settings.geminiKey || !settings.pexelsKey) {
+    if (!settings.geminiKey || !settings.pixabayKey) {
       setError(
         !settings.geminiKey
           ? 'No Gemini API key found. Add your key on the Settings page first.'
-          : 'No Pexels API key found. Add your key on the Settings page first.',
+          : 'No Pixabay API key found. Add your key on the Settings page first.',
       );
       setPhase('error');
       return;
@@ -72,7 +72,8 @@ export function CreateVideo() {
         voice,
         niche,
         geminiKey: settings.geminiKey,
-        pexelsKey: settings.pexelsKey,
+        pixabayKey: settings.pixabayKey,
+        geminiModel: settings.geminiModel,
         onStage: (stage) => setPhase(stage),
       });
       setResult(res);
@@ -169,7 +170,7 @@ export function CreateVideo() {
             )}
           </button>
           <p className="text-center text-xs text-slate-500">
-            Uses your Gemini key for the script and your Pexels key for footage. Videos are saved to My Videos.
+            Uses your Gemini key for the script and your Pixabay key for footage. Videos are saved to My Videos.
           </p>
         </div>
 
@@ -274,7 +275,7 @@ export function CreateVideo() {
               {/* Clips */}
               <div>
                 <p className="mb-2 inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  <Film className="h-3.5 w-3.5 text-emerald-400" /> Stock Footage from Pexels
+                  <Film className="h-3.5 w-3.5 text-emerald-400" /> Stock Footage from Pixabay
                   <span className="rounded-full bg-surface-3 px-2 py-0.5 text-[10px] font-medium normal-case text-slate-400">
                     {result.clips.length} clips
                   </span>
