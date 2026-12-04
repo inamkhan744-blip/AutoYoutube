@@ -1,0 +1,324 @@
+import { useState } from 'react';
+import {
+  Sparkles,
+  Loader2,
+  CheckCircle2,
+  Clapperboard,
+  Mic,
+  FileText,
+  AlertTriangle,
+  Copy,
+  Check,
+  Film,
+  ExternalLink,
+  KeyRound,
+} from 'lucide-react';
+import { generateScriptVideo } from '@/lib/generate';
+import type { GenerationResult } from '@/lib/generate';
+import { loadSettings, addVideo } from '@/lib/storage';
+
+type Phase = 'idle' | 'script' | 'footage' | 'done' | 'error';
+
+const steps = [
+  { id: 'script', label: 'Writing your script with AI', icon: FileText },
+  { id: 'voice', label: 'Picking voice style', icon: Mic },
+  { id: 'footage', label: 'Fetching stock footage', icon: Clapperboard },
+] as const;
+
+const stepOrder = ['script', 'voice', 'footage', 'done'] as const;
+
+function estimateRuntime(words: number): string {
+  const minutes = Math.max(1, Math.round(words / 140));
+  return `${minutes} min`;
+}
+
+function formatDate(iso: string): string {
+  return new Date(iso).toISOString().slice(0, 10);
+}
+
+export function CreateVideo() {
+  const [title, setTitle] = useState('');
+  const [length, setLength] = useState('5 mins');
+  const [voice, setVoice] = useState('AI Narrator');
+  const [niche, setNiche] = useState('Storytelling');
+  const [phase, setPhase] = useState<Phase>('idle');
+  const [error, setError] = useState('');
+  const [result, setResult] = useState<GenerationResult | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const running = phase === 'script' || phase === 'footage';
+  const currentIdx = stepOrder.indexOf(phase as (typeof stepOrder)[number]);
+
+  const startGeneration = async () => {
+    if (!title.trim() || running) return;
+    setError('');
+    setResult(null);
+
+    const settings = loadSettings();
+    if (!settings.geminiKey || !settings.pexelsKey) {
+      setError(
+        !settings.geminiKey
+          ? 'No Gemini API key found. Add your key on the Settings page first.'
+          : 'No Pexels API key found. Add your key on the Settings page first.',
+      );
+      setPhase('error');
+      return;
+    }
+
+    setPhase('script');
+    try {
+      const res = await generateScriptVideo({
+        topic: title.trim(),
+        voice,
+        niche,
+        geminiKey: settings.geminiKey,
+        pexelsKey: settings.pexelsKey,
+        onStage: (stage) => setPhase(stage),
+      });
+      setResult(res);
+      setPhase('done');
+
+      const words = res.script.trim().split(/\s+/).length;
+      addVideo({
+        id: `v_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        title: title.trim(),
+        createdAt: new Date().toISOString(),
+        duration: estimateRuntime(words),
+        status: 'Pending',
+        niche,
+        script: res.script,
+        clips: res.clips,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
+      setPhase('error');
+    }
+  };
+
+  const copyScript = async () => {
+    if (!result) return;
+    try {
+      await navigator.clipboard.writeText(result.script);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // clipboard unavailable; ignore
+    }
+  };
+
+  return (
+    <div className="animate-fadeIn space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight text-white">Create Video</h1>
+        <p className="mt-1 text-sm text-slate-400">Describe your video and let the pipeline do the rest.</p>
+      </div>
+
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+        {/* Form */}
+        <div className="card space-y-5 self-start p-6">
+          <div>
+            <label htmlFor="title" className="mb-1.5 block text-sm font-medium text-slate-300">
+              Video Topic / Title
+            </label>
+            <input
+              id="title"
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="e.g. The Loneliest Man in History"
+              className="input-dark"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div>
+              <label htmlFor="length" className="mb-1.5 block text-sm font-medium text-slate-300">Video Length</label>
+              <select id="length" value={length} onChange={(e) => setLength(e.target.value)} className="input-dark appearance-none">
+                <option>5 mins</option>
+                <option>10 mins</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="voice" className="mb-1.5 block text-sm font-medium text-slate-300">Voice Style</label>
+              <select id="voice" value={voice} onChange={(e) => setVoice(e.target.value)} className="input-dark appearance-none">
+                <option>Male</option>
+                <option>Female</option>
+                <option>AI Narrator</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="niche" className="mb-1.5 block text-sm font-medium text-slate-300">Video Niche</label>
+              <select id="niche" value={niche} onChange={(e) => setNiche(e.target.value)} className="input-dark appearance-none">
+                <option>Storytelling</option>
+                <option>Facts</option>
+                <option>Tech</option>
+                <option>Horror</option>
+              </select>
+            </div>
+          </div>
+
+          <button onClick={startGeneration} disabled={running || !title.trim()} className="btn-primary w-full !py-3 !text-base">
+            {running ? (
+              <>
+                <Loader2 className="h-5 w-5 animate-spin" /> Generating...
+              </>
+            ) : (
+              <>
+                <Sparkles className="h-5 w-5" /> Generate Script &amp; Video
+              </>
+            )}
+          </button>
+          <p className="text-center text-xs text-slate-500">
+            Uses your Gemini key for the script and your Pexels key for footage. Videos are saved to My Videos.
+          </p>
+        </div>
+
+        {/* Preview / Status */}
+        <div className="card flex min-h-[320px] flex-col p-6">
+          <div className="mb-4 flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-white">Preview / Status</h2>
+            {phase === 'done' && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/20 bg-emerald-400/10 px-2.5 py-1 text-xs font-medium text-emerald-300">
+                <CheckCircle2 className="h-3.5 w-3.5" /> Saved to My Videos
+              </span>
+            )}
+          </div>
+
+          {phase === 'idle' && (
+            <div className="flex flex-1 flex-col items-center justify-center rounded-xl border-2 border-dashed border-surface-border p-8 text-center">
+              <Clapperboard className="h-10 w-10 text-slate-600" />
+              <p className="mt-4 text-sm font-medium text-slate-400">Nothing in production yet</p>
+              <p className="mt-1 max-w-[240px] text-xs text-slate-600">
+                Fill in the form and hit generate to watch your video come to life here.
+              </p>
+            </div>
+          )}
+
+          {phase === 'error' && (
+            <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-rose-500/30 bg-rose-500/5 p-8 text-center">
+              <AlertTriangle className="h-8 w-8 text-rose-400" />
+              <p className="mt-3 text-sm font-medium text-white">Generation failed</p>
+              <p className="mt-1 max-w-[280px] text-xs text-rose-300/80">{error}</p>
+              {error.includes('Settings') && (
+                <p className="mt-2 inline-flex items-center gap-1.5 text-[11px] text-slate-400">
+                  <KeyRound className="h-3 w-3" /> Settings page → API Keys
+                </p>
+              )}
+              <button onClick={startGeneration} disabled={!title.trim()} className="btn-primary mt-5 !py-2 !text-xs">
+                <Sparkles className="h-3.5 w-3.5" /> Try Again
+              </button>
+            </div>
+          )}
+
+          {running && (
+            <div className="flex-1 space-y-3">
+              {steps.map((step) => {
+                const stepIdx = stepOrder.indexOf(step.id as (typeof stepOrder)[number]);
+                const isDone = currentIdx > stepIdx;
+                const isActive = phase === step.id;
+                return (
+                  <div
+                    key={step.id}
+                    className={`flex items-center gap-3 rounded-xl border px-4 py-3.5 transition-all duration-300 ${
+                      isDone
+                        ? 'border-emerald-500/20 bg-emerald-500/5'
+                        : isActive
+                          ? 'border-sky-400/30 bg-sky-400/5'
+                          : 'border-surface-border bg-surface-2 opacity-50'
+                    }`}
+                  >
+                    <span
+                      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+                        isDone ? 'bg-emerald-500/15 text-emerald-400' : isActive ? 'bg-sky-400/15 text-sky-300' : 'bg-surface-3 text-slate-500'
+                      }`}
+                    >
+                      {isDone ? <CheckCircle2 className="h-4 w-4" /> : <step.icon className="h-4 w-4" />}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className={`truncate text-sm font-medium ${isDone || isActive ? 'text-white' : 'text-slate-400'}`}>
+                        {step.label}
+                      </p>
+                      {isActive && (
+                        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-3">
+                          <div className="h-full w-full rounded-full bg-gradient-to-r from-sky-400 to-emerald-400 animate-shimmer" style={{ backgroundSize: '200% 100%' }} />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {phase === 'done' && result && (
+            <div className="flex-1 space-y-5 overflow-hidden">
+              {/* Script */}
+              <div>
+                <div className="mb-2 flex items-center justify-between">
+                  <p className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    <FileText className="h-3.5 w-3.5 text-emerald-400" /> Script
+                  </p>
+                  <button onClick={copyScript} className="btn-ghost !py-1 !px-2 text-xs">
+                    {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                    {copied ? 'Copied' : 'Copy'}
+                  </button>
+                </div>
+                <div className="max-h-64 overflow-y-auto rounded-xl border border-surface-border bg-surface-2 p-4">
+                  <p className="whitespace-pre-line text-sm leading-relaxed text-slate-300">{result.script}</p>
+                </div>
+                <p className="mt-1.5 text-[11px] text-slate-500">
+                  {result.script.trim().split(/\s+/).length} words · {formatDate(new Date().toISOString())}
+                </p>
+              </div>
+
+              {/* Clips */}
+              <div>
+                <p className="mb-2 inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  <Film className="h-3.5 w-3.5 text-emerald-400" /> Stock Footage from Pexels
+                  <span className="rounded-full bg-surface-3 px-2 py-0.5 text-[10px] font-medium normal-case text-slate-400">
+                    {result.clips.length} clips
+                  </span>
+                </p>
+                {result.clips.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-surface-border p-4 text-xs text-slate-500">
+                    No matching clips were found for this script. The script itself is saved.
+                  </p>
+                ) : (
+                  <div className="grid max-h-[26rem] grid-cols-1 gap-3 overflow-y-auto pr-1 sm:grid-cols-2">
+                    {result.clips.map((clip) => (
+                      <div key={clip.id} className="overflow-hidden rounded-xl border border-surface-border bg-surface-2">
+                        <video
+                          src={clip.url}
+                          poster={clip.image || undefined}
+                          controls
+                          preload="metadata"
+                          playsInline
+                          className="aspect-video w-full bg-black"
+                        />
+                        <div className="flex items-center justify-between px-3 py-2">
+                          <p className="truncate text-[11px] text-slate-400">
+                            {clip.width}×{clip.height} · {clip.duration}s · {clip.quality.toUpperCase()}
+                          </p>
+                          <a
+                            href={clip.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="ml-2 shrink-0 text-slate-500 transition-colors hover:text-emerald-400"
+                            aria-label="Open video file"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </a>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <p className="mt-2 text-[11px] text-slate-600">Keywords used: {result.keywords.join(', ')}</p>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

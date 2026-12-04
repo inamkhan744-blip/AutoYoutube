@@ -1,0 +1,35 @@
+import { useState } from 'react';
+import { Sidebar, MobileHeader } from '@/components/Sidebar';
+import type { ViewId } from '@/components/Sidebar';
+import { Dashboard } from '@/views/Dashboard';
+import { CreateVideo } from '@/views/CreateVideo';
+import { MyVideos } from '@/views/MyVideos';
+import { Settings } from '@/views/Settings';
+
+function App() {
+  const [view, setView] = useState<ViewId>('dashboard');
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  return (
+    <div className="min-h-screen bg-surface">
+      <Sidebar
+        view={view}
+        onNavigate={setView}
+        mobileOpen={mobileOpen}
+        onCloseMobile={() => setMobileOpen(false)}
+      />
+
+      <div className="lg:pl-60">
+        <MobileHeader onOpen={() => setMobileOpen(true)} />
+        <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+          {view === 'dashboard' && <Dashboard />}
+          {view === 'create' && <CreateVideo />}
+          {view === 'videos' && <MyVideos />}
+          {view === 'settings' && <Settings />}
+        </main>
+      </div>
+    </div>
+  );
+}
+
+export default App;
