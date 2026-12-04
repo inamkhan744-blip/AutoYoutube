@@ -12,10 +12,12 @@ import {
   Film,
   ExternalLink,
   KeyRound,
+  Youtube,
+  Tag,
 } from 'lucide-react';
 import { generateScriptVideo } from '@/lib/generate';
 import type { GenerationResult } from '@/lib/generate';
-import { loadSettings, addVideo } from '@/lib/storage';
+import { loadSettings, addVideo, saveSettings, EDGE_TTS_VOICES } from '@/lib/storage';
 
 type Phase = 'idle' | 'script' | 'footage' | 'done' | 'error';
 
@@ -39,12 +41,18 @@ function formatDate(iso: string): string {
 export function CreateVideo() {
   const [title, setTitle] = useState('');
   const [length, setLength] = useState('5 mins');
-  const [voice, setVoice] = useState('AI Narrator');
+  const [voice, setVoice] = useState(() => loadSettings().voice);
   const [niche, setNiche] = useState('Storytelling');
+  const [thumbnailUrl, setThumbnailUrl] = useState('');
   const [phase, setPhase] = useState<Phase>('idle');
   const [error, setError] = useState('');
   const [result, setResult] = useState<GenerationResult | null>(null);
   const [copied, setCopied] = useState(false);
+
+  const changeVoice = (v: string) => {
+    setVoice(v);
+    saveSettings({ ...loadSettings(), voice: v });
+  };
 
   const running = phase === 'script' || phase === 'footage';
   const currentIdx = stepOrder.indexOf(phase as (typeof stepOrder)[number]);
@@ -83,10 +91,15 @@ export function CreateVideo() {
       addVideo({
         id: `v_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
         title: title.trim(),
+        youtubeTitle: res.youtubeTitle,
+        description: res.description,
+        tags: res.tags,
         createdAt: new Date().toISOString(),
         duration: estimateRuntime(words),
         status: 'Pending',
         niche,
+        voice,
+        thumbnailUrl: thumbnailUrl.trim(),
         script: res.script,
         clips: res.clips,
       });
@@ -141,10 +154,10 @@ export function CreateVideo() {
             </div>
             <div>
               <label htmlFor="voice" className="mb-1.5 block text-sm font-medium text-slate-300">Voice Style</label>
-              <select id="voice" value={voice} onChange={(e) => setVoice(e.target.value)} className="input-dark appearance-none">
-                <option>Male</option>
-                <option>Female</option>
-                <option>AI Narrator</option>
+              <select id="voice" value={voice} onChange={(e) => changeVoice(e.target.value)} className="input-dark appearance-none">
+                {EDGE_TTS_VOICES.map((v) => (
+                  <option key={v.id} value={v.id}>{v.label}</option>
+                ))}
               </select>
             </div>
             <div>
@@ -158,6 +171,23 @@ export function CreateVideo() {
             </div>
           </div>
 
+          <div>
+            <label htmlFor="thumbnail" className="mb-1.5 block text-sm font-medium text-slate-300">
+              Thumbnail URL
+            </label>
+            <input
+              id="thumbnail"
+              type="url"
+              value={thumbnailUrl}
+              onChange={(e) => setThumbnailUrl(e.target.value)}
+              placeholder="https://example.com/thumbnail.jpg"
+              className="input-dark"
+            />
+            <p className="mt-1.5 text-xs text-slate-500">
+              Optional: paste a direct image link to use as the video thumbnail.
+            </p>
+          </div>
+
           <button onClick={startGeneration} disabled={running || !title.trim()} className="btn-primary w-full !py-3 !text-base">
             {running ? (
               <>
@@ -165,7 +195,7 @@ export function CreateVideo() {
               </>
             ) : (
               <>
-                <Sparkles className="h-5 w-5" /> Generate Script &amp; Video
+                <Sparkles className="h-5 w-5" /> Generate Script, Assets &amp; Metadata
               </>
             )}
           </button>
@@ -270,6 +300,44 @@ export function CreateVideo() {
                 <p className="mt-1.5 text-[11px] text-slate-500">
                   {result.script.trim().split(/\s+/).length} words · {formatDate(new Date().toISOString())}
                 </p>
+              </div>
+
+              {/* YouTube metadata */}
+              <div>
+                <p className="mb-2 inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  <Youtube className="h-3.5 w-3.5 text-emerald-400" /> YouTube Metadata
+                </p>
+                <div className="space-y-3 rounded-xl border border-surface-border bg-surface-2 p-4">
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Title</p>
+                    <p className="mt-0.5 text-sm font-medium text-white">{result.youtubeTitle}</p>
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Description</p>
+                    <p className="mt-0.5 max-h-32 overflow-y-auto whitespace-pre-line text-xs leading-relaxed text-slate-300">
+                      {result.description || 'No description generated.'}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                      <Tag className="h-3 w-3" /> Tags
+                    </p>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {result.tags.length === 0 ? (
+                        <span className="text-xs text-slate-500">No tags generated.</span>
+                      ) : (
+                        result.tags.map((tag) => (
+                          <span
+                            key={tag}
+                            className="rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-300"
+                          >
+                            {tag}
+                          </span>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </div>
               </div>
 
               {/* Clips */}

@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { KeyRound, Clock, Check, Zap, AlertTriangle, Cpu, RefreshCw, Loader2 } from 'lucide-react';
+import { Clock, Check, Zap, AlertTriangle, Cpu, RefreshCw, Loader2 } from 'lucide-react';
 import { Toggle } from '@/components/ui';
-import { loadSettings, saveSettings, GEMINI_MODELS } from '@/lib/storage';
+import { loadSettings, saveSettings, GEMINI_MODELS, EDGE_TTS_VOICES } from '@/lib/storage';
 import type { AppSettings } from '@/lib/storage';
 
 interface FieldProps {
@@ -173,6 +173,24 @@ export function Settings() {
             </select>
             <p className="mt-1.5 text-xs text-slate-500">
               Used to write your scripts. Switch here if Google retires a model.
+            </p>
+          </div>
+          <div>
+            <label htmlFor="voice-style" className="mb-1.5 block text-sm font-medium text-slate-300">
+              Voice Style
+            </label>
+            <select
+              id="voice-style"
+              value={settings.voice}
+              onChange={(e) => set('voice', e.target.value)}
+              className="input-dark appearance-none"
+            >
+              {EDGE_TTS_VOICES.map((v) => (
+                <option key={v.id} value={v.id}>{v.label}</option>
+              ))}
+            </select>
+            <p className="mt-1.5 text-xs text-slate-500">
+              Edge-TTS voice used to narrate the video when it is rendered in the cloud.
             </p>
           </div>
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">

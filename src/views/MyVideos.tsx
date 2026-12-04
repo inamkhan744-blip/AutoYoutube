@@ -1,13 +1,33 @@
-import { useMemo, useState } from 'react';
-import { Search, Upload, ExternalLink, FolderOpen, ListFilter, Loader2, FileText, Clapperboard } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import {
+  Search,
+  ExternalLink,
+  FolderOpen,
+  ListFilter,
+  FileText,
+  Clapperboard,
+  Download,
+  CloudUpload,
+  CheckCircle2,
+} from 'lucide-react';
 import { loadVideos, updateVideoStatus } from '@/lib/storage';
 import type { StoredVideo, VideoStatus } from '@/lib/storage';
 import { StatusBadge } from '@/components/ui';
 
-const filters: ('All' | VideoStatus)[] = ['All', 'Pending', 'Rendering', 'Uploaded', 'Failed'];
+const filters: ('All' | VideoStatus)[] = ['All', 'Queued', 'Pending', 'Rendering', 'Uploaded', 'Failed'];
 
 function formatDate(iso: string): string {
   return iso.slice(0, 10);
+}
+
+function slugify(title: string): string {
+  return (
+    title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 60) || 'video'
+  );
 }
 
 function VideoDetail({ video, onClose }: { video: StoredVideo; onClose: () => void }) {
@@ -61,8 +81,9 @@ export function MyVideos() {
   const [videos, setVideos] = useState<StoredVideo[]>(() => loadVideos());
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<'All' | VideoStatus>('All');
-  const [uploadingId, setUploadingId] = useState<string | null>(null);
+  const [message, setMessage] = useState('');
   const [detailId, setDetailId] = useState<string | null>(null);
+  const messageTimer = useRef<number | undefined>(undefined);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -71,14 +92,33 @@ export function MyVideos() {
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }, [videos, query, filter]);
 
-  const simulateUpload = (video: StoredVideo) => {
-    if (uploadingId) return;
-    setUploadingId(video.id);
-    window.setTimeout(() => {
-      updateVideoStatus(video.id, 'Uploaded');
-      setVideos(loadVideos());
-      setUploadingId(null);
-    }, 1800);
+  const queueForRender = (video: StoredVideo) => {
+    updateVideoStatus(video.id, 'Queued');
+    setVideos(loadVideos());
+    setMessage('Video queued for cloud rendering. The Python backend will process this shortly.');
+    window.clearTimeout(messageTimer.current);
+    messageTimer.current = window.setTimeout(() => setMessage(''), 6000);
+  };
+
+  const downloadPayload = (video: StoredVideo) => {
+    const payload = {
+      title: video.youtubeTitle || video.title,
+      description: video.description,
+      tags: video.tags,
+      script: video.script,
+      voiceId: video.voice,
+      videoUrls: video.clips.map((clip) => clip.url),
+      thumbnailUrl: video.thumbnailUrl,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${slugify(payload.title)}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
   };
 
   const detailVideo = videos.find((v) => v.id === detailId) ?? null;
@@ -101,6 +141,13 @@ export function MyVideos() {
           />
         </div>
       </div>
+
+      {message && (
+        <div className="flex items-start gap-3 rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4">
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+          <p className="text-xs leading-relaxed text-emerald-200/90">{message}</p>
+        </div>
+      )}
 
       {/* Status filters */}
       <div className="flex flex-wrap items-center gap-2">
@@ -143,28 +190,24 @@ export function MyVideos() {
                 <td className="px-5 py-4 text-slate-400">{v.duration}</td>
                 <td className="px-5 py-4"><StatusBadge status={v.status} /></td>
                 <td className="px-5 py-4 text-right" onClick={(e) => e.stopPropagation()}>
-                  {v.status === 'Uploaded' ? (
-                    <button className="btn-ghost !py-1.5 !px-3 text-xs" onClick={() => setDetailId(v.id)}>
-                      <ExternalLink className="h-3.5 w-3.5" /> View on YouTube
+                  <div className="flex items-center justify-end gap-2">
+                    {v.status === 'Uploaded' ? (
+                      <button className="btn-ghost !py-1.5 !px-3 text-xs" onClick={() => setDetailId(v.id)}>
+                        <ExternalLink className="h-3.5 w-3.5" /> View on YouTube
+                      </button>
+                    ) : (
+                      <button
+                        className="btn-ghost !py-1.5 !px-3 text-xs hover:!text-emerald-300"
+                        disabled={v.status === 'Failed'}
+                        onClick={() => queueForRender(v)}
+                      >
+                        <CloudUpload className="h-3.5 w-3.5" /> Send to Cloud for Render
+                      </button>
+                    )}
+                    <button className="btn-ghost !py-1.5 !px-3 text-xs" onClick={() => downloadPayload(v)}>
+                      <Download className="h-3.5 w-3.5" /> Download Payload (JSON)
                     </button>
-                  ) : v.status === 'Failed' ? (
-                    <button className="btn-ghost !py-1.5 !px-3 text-xs" disabled>
-                      <Upload className="h-3.5 w-3.5" /> Upload to YouTube
-                    </button>
-                  ) : (
-                    <button
-                      className="btn-ghost !py-1.5 !px-3 text-xs hover:!text-emerald-300"
-                      disabled={uploadingId !== null}
-                      onClick={() => simulateUpload(v)}
-                    >
-                      {uploadingId === v.id ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Upload className="h-3.5 w-3.5" />
-                      )}
-                      {uploadingId === v.id ? 'Uploading...' : 'Upload to YouTube'}
-                    </button>
-                  )}
+                  </div>
                 </td>
               </tr>
             ))}
@@ -190,29 +233,26 @@ export function MyVideos() {
               <StatusBadge status={v.status} />
             </div>
             <p className="mt-1.5 text-xs text-slate-500">{formatDate(v.createdAt)} · {v.duration} · {v.niche}</p>
-            <div className="mt-3 flex justify-end border-t border-surface-border pt-3" onClick={(e) => e.stopPropagation()}>
+            <div
+              className="mt-3 flex flex-wrap justify-end gap-2 border-t border-surface-border pt-3"
+              onClick={(e) => e.stopPropagation()}
+            >
               {v.status === 'Uploaded' ? (
                 <button className="btn-ghost !py-1.5 !px-3 text-xs" onClick={() => setDetailId(v.id)}>
                   <ExternalLink className="h-3.5 w-3.5" /> View on YouTube
                 </button>
-              ) : v.status === 'Failed' ? (
-                <button className="btn-ghost !py-1.5 !px-3 text-xs" disabled>
-                  <Upload className="h-3.5 w-3.5" /> Upload to YouTube
-                </button>
               ) : (
                 <button
                   className="btn-ghost !py-1.5 !px-3 text-xs hover:!text-emerald-300"
-                  disabled={uploadingId !== null}
-                  onClick={() => simulateUpload(v)}
+                  disabled={v.status === 'Failed'}
+                  onClick={() => queueForRender(v)}
                 >
-                  {uploadingId === v.id ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Upload className="h-3.5 w-3.5" />
-                  )}
-                  {uploadingId === v.id ? 'Uploading...' : 'Upload to YouTube'}
+                  <CloudUpload className="h-3.5 w-3.5" /> Send to Cloud for Render
                 </button>
               )}
+              <button className="btn-ghost !py-1.5 !px-3 text-xs" onClick={() => downloadPayload(v)}>
+                <Download className="h-3.5 w-3.5" /> Download Payload (JSON)
+              </button>
             </div>
           </div>
         ))}

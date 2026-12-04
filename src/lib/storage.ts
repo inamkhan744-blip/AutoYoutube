@@ -12,6 +12,7 @@ export interface AppSettings {
   geminiKey: string;
   pixabayKey: string;
   geminiModel: string;
+  voice: string;
   youtubeClientId: string;
   youtubeClientSecret: string;
   autoUpload: boolean;
@@ -19,15 +20,20 @@ export interface AppSettings {
   scheduleTime: string;
 }
 
-export type VideoStatus = 'Pending' | 'Rendering' | 'Uploaded' | 'Failed';
+export type VideoStatus = 'Queued' | 'Pending' | 'Rendering' | 'Uploaded' | 'Failed';
 
 export interface StoredVideo {
   id: string;
   title: string;
+  youtubeTitle: string;
+  description: string;
+  tags: string[];
   createdAt: string;
   duration: string;
   status: VideoStatus;
   niche: string;
+  voice: string;
+  thumbnailUrl: string;
   script: string;
   clips: Clip[];
 }
@@ -43,10 +49,21 @@ export const GEMINI_MODELS = [
 
 const RETIRED_MODELS = ['gemini-1.5-flash', 'gemini-1.5-pro', 'gemini-1.0-pro'];
 
+// Edge-TTS voices used by the Python renderer.
+export const EDGE_TTS_VOICES = [
+  { id: 'en-US-ChristopherNeural', label: 'en-US-ChristopherNeural (US Male)' },
+  { id: 'en-GB-SoniaNeural', label: 'en-GB-SoniaNeural (UK Female)' },
+  { id: 'en-US-AriaNeural', label: 'en-US-AriaNeural (US Female)' },
+  { id: 'en-AU-NatashaNeural', label: 'en-AU-NatashaNeural (AU Female)' },
+];
+
+export const DEFAULT_VOICE = 'en-US-ChristopherNeural';
+
 const defaultSettings: AppSettings = {
   geminiKey: '',
   pixabayKey: '',
   geminiModel: 'gemini-2.0-flash',
+  voice: DEFAULT_VOICE,
   youtubeClientId: '',
   youtubeClientSecret: '',
   autoUpload: true,
@@ -79,7 +96,17 @@ export function loadVideos(): StoredVideo[] {
     const raw = localStorage.getItem(VIDEOS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    // Older saved videos predate the SEO metadata / voice fields.
+    return parsed.map((v: Partial<StoredVideo>) => ({
+      ...v,
+      youtubeTitle: v.youtubeTitle ?? '',
+      description: v.description ?? '',
+      tags: Array.isArray(v.tags) ? v.tags : [],
+      voice: v.voice ?? DEFAULT_VOICE,
+      thumbnailUrl: v.thumbnailUrl ?? '',
+      clips: Array.isArray(v.clips) ? v.clips : [],
+    })) as StoredVideo[];
   } catch {
     return [];
   }

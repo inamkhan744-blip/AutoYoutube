@@ -2,17 +2,24 @@ import type { Clip } from '@/lib/storage';
 
 export interface GenerationResult {
   script: string;
+  youtubeTitle: string;
+  description: string;
+  tags: string[];
   keywords: string[];
   clips: Clip[];
 }
 
-const SCRIPT_PROMPT = `You are a professional YouTube scriptwriter for faceless automation channels.
+const SCRIPT_PROMPT = `You are a professional YouTube scriptwriter and SEO editor for faceless automation channels.
 Write a complete voiceover script for a video on the topic the user provides.
 The script must be between 300 and 500 words.
 Structure it with a strong hook in the first sentence, then engaging sections that build on each other, and end with a call to action to subscribe.
+Also write the YouTube metadata for this video:
+- a catchy, clickable title under 70 characters
+- a description of 2 to 4 short paragraphs that summarises the video and ends with a subscribe call to action
+- 5 to 10 SEO tags (1-3 words each, lowercase)
 Also derive 3 to 5 short stock-footage search keywords (1-3 words each, lowercase, generic visual subjects like "stormy ocean" or "city night") that match the story beats of the script.
 Respond ONLY with a JSON object in exactly this shape:
-{"script": "<the full voiceover script as plain paragraphs>", "keywords": ["<keyword 1>", "<keyword 2>"]}
+{"script": "<the full voiceover script as plain paragraphs>", "youtubeTitle": "<catchy title>", "description": "<video description>", "tags": ["<tag>"], "keywords": ["<keyword 1>", "<keyword 2>"]}
 Do not wrap the JSON in markdown code fences.`;
 
 export async function generateScriptVideo(opts: {
@@ -84,14 +91,27 @@ export async function generateScriptVideo(opts: {
     throw new Error('The AI returned an empty script. Try a different topic.');
   }
 
-  let parsed: { script?: string; keywords?: unknown };
+  let parsed: {
+    script?: unknown;
+    youtubeTitle?: unknown;
+    description?: unknown;
+    tags?: unknown;
+    keywords?: unknown;
+  };
   try {
     parsed = JSON.parse(rawText);
   } catch {
     parsed = { script: rawText, keywords: [] };
   }
 
-  const script = typeof parsed.script === 'string' && parsed.script.trim() ? parsed.script.trim() : rawText.trim();
+  const script =
+    typeof parsed.script === 'string' && parsed.script.trim() ? parsed.script.trim() : rawText.trim();
+  const youtubeTitle =
+    typeof parsed.youtubeTitle === 'string' && parsed.youtubeTitle.trim() ? parsed.youtubeTitle.trim() : topic;
+  const description = typeof parsed.description === 'string' ? parsed.description.trim() : '';
+  const tags = Array.isArray(parsed.tags)
+    ? parsed.tags.filter((t): t is string => typeof t === 'string' && t.trim().length > 0).slice(0, 10)
+    : [];
   const keywords = Array.isArray(parsed.keywords)
     ? parsed.keywords.filter((k): k is string => typeof k === 'string' && k.trim().length > 0).slice(0, 5)
     : [];
@@ -101,7 +121,7 @@ export async function generateScriptVideo(opts: {
   onStage?.('footage');
   const clips = await fetchClips(queries, pixabayKey);
 
-  return { script, keywords: queries, clips };
+  return { script, youtubeTitle, description, tags, keywords: queries, clips };
 }
 
 async function fetchClips(queries: string[], pixabayKey: string): Promise<Clip[]> {
