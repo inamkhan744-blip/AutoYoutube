@@ -71,6 +71,25 @@ const defaultSettings: AppSettings = {
   scheduleTime: '09:00',
 };
 
+// Gemini sometimes returns the script as a JSON string that wraps the real
+// script in another object, e.g. "{\"script\": \"Have you ever...\"}".
+// Unwrap it so we always store and export plain script text.
+export function cleanScript(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  let text = value.trim();
+  for (let i = 0; i < 3 && text.startsWith('{'); i++) {
+    try {
+      const parsed = JSON.parse(text) as { script?: unknown; text?: unknown; content?: unknown };
+      const inner = parsed?.script ?? parsed?.text ?? parsed?.content;
+      if (typeof inner !== 'string' || !inner.trim()) break;
+      text = inner.trim();
+    } catch {
+      break;
+    }
+  }
+  return text;
+}
+
 export function loadSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
@@ -105,6 +124,7 @@ export function loadVideos(): StoredVideo[] {
       tags: Array.isArray(v.tags) ? v.tags : [],
       voice: v.voice ?? DEFAULT_VOICE,
       thumbnailUrl: v.thumbnailUrl ?? '',
+      script: cleanScript(v.script),
       clips: Array.isArray(v.clips) ? v.clips : [],
     })) as StoredVideo[];
   } catch {

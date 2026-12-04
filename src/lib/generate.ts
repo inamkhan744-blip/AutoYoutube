@@ -1,3 +1,4 @@
+import { cleanScript } from '@/lib/storage';
 import type { Clip } from '@/lib/storage';
 
 export interface GenerationResult {
@@ -104,8 +105,7 @@ export async function generateScriptVideo(opts: {
     parsed = { script: rawText, keywords: [] };
   }
 
-  const script =
-    typeof parsed.script === 'string' && parsed.script.trim() ? parsed.script.trim() : rawText.trim();
+  const script = cleanScript(parsed.script) || cleanScript(rawText) || rawText.trim();
   const youtubeTitle =
     typeof parsed.youtubeTitle === 'string' && parsed.youtubeTitle.trim() ? parsed.youtubeTitle.trim() : topic;
   const description = typeof parsed.description === 'string' ? parsed.description.trim() : '';
