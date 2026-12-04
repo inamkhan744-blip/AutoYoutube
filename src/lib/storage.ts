@@ -35,17 +35,18 @@ export interface StoredVideo {
 const SETTINGS_KEY = 'autotube:settings';
 const VIDEOS_KEY = 'autotube:videos';
 
+// Fallback list, used until the live model list is fetched from the Gemini API.
 export const GEMINI_MODELS = [
-  { id: 'gemini-1.5-flash', label: 'Gemini 1.5 Flash' },
-  { id: 'gemini-1.5-pro', label: 'Gemini 1.5 Pro' },
-  { id: 'gemini-1.0-pro', label: 'Gemini 1.0 Pro (retired by Google)' },
-  { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash (current)' },
+  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite' },
+  { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash' },
 ];
+
+const RETIRED_MODELS = ['gemini-1.5-flash', 'gemini-1.5-pro', 'gemini-1.0-pro'];
 
 const defaultSettings: AppSettings = {
   geminiKey: '',
   pixabayKey: '',
-  geminiModel: 'gemini-1.5-flash',
+  geminiModel: 'gemini-2.0-flash',
   youtubeClientId: '',
   youtubeClientSecret: '',
   autoUpload: true,
@@ -58,7 +59,12 @@ export function loadSettings(): AppSettings {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return { ...defaultSettings };
     const parsed = JSON.parse(raw);
-    return { ...defaultSettings, ...parsed };
+    const merged: AppSettings = { ...defaultSettings, ...parsed };
+    // Swap out models Google has retired so generation does not 404.
+    if (!merged.geminiModel || RETIRED_MODELS.includes(merged.geminiModel)) {
+      merged.geminiModel = defaultSettings.geminiModel;
+    }
+    return merged;
   } catch {
     return { ...defaultSettings };
   }

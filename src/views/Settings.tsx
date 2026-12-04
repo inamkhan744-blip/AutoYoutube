@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { KeyRound, Clock, Check, Zap, AlertTriangle, Cpu } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { KeyRound, Clock, Check, Zap, AlertTriangle, Cpu, RefreshCw, Loader2 } from 'lucide-react';
 import { Toggle } from '@/components/ui';
 import { loadSettings, saveSettings, GEMINI_MODELS } from '@/lib/storage';
 import type { AppSettings } from '@/lib/storage';
@@ -11,12 +12,16 @@ interface FieldProps {
   onChange: (v: string) => void;
   placeholder: string;
   type?: string;
+  action?: ReactNode;
 }
 
-function Field({ label, hint, value, onChange, placeholder, type = 'text' }: FieldProps) {
+function Field({ label, hint, value, onChange, placeholder, type = 'text', action }: FieldProps) {
   return (
     <div>
-      <label className="mb-1.5 block text-sm font-medium text-slate-300">{label}</label>
+      <div className="mb-1.5 flex items-center justify-between gap-3">
+        <label className="block text-sm font-medium text-slate-300">{label}</label>
+        {action}
+      </div>
       <input
         type={type}
         value={value}
@@ -31,12 +36,64 @@ function Field({ label, hint, value, onChange, placeholder, type = 'text' }: Fie
   );
 }
 
+interface GeminiModelOption {
+  id: string;
+  label: string;
+}
+
 export function Settings() {
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [saved, setSaved] = useState(false);
+  const [models, setModels] = useState<GeminiModelOption[]>(GEMINI_MODELS);
+  const [fetchingModels, setFetchingModels] = useState(false);
 
   const set = <K extends keyof AppSettings>(key: K, value: AppSettings[K]) =>
     setSettings((s) => ({ ...s, [key]: value }));
+
+  const fetchModels = async () => {
+    const key = settings.geminiKey.trim();
+    if (!key) {
+      alert('Add your Gemini API key first.');
+      return;
+    }
+
+    setFetchingModels(true);
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`,
+      );
+      if (!res.ok) throw new Error(`Request failed (${res.status})`);
+
+      const json = await res.json();
+      const fetched: GeminiModelOption[] = (Array.isArray(json?.models) ? json.models : [])
+        .filter((m: { supportedGenerationMethods?: unknown }) =>
+          Array.isArray(m?.supportedGenerationMethods)
+            ? m.supportedGenerationMethods.includes('generateContent')
+            : false,
+        )
+        .map((m: { name?: unknown; displayName?: unknown }) => {
+          const id = String(m?.name ?? '').replace(/^models\//, '');
+          return { id, label: typeof m?.displayName === 'string' && m.displayName ? m.displayName : id };
+        })
+        .filter((m: GeminiModelOption) => m.id.length > 0);
+
+      if (fetched.length === 0) throw new Error('No compatible models returned');
+
+      setModels(fetched);
+      if (!fetched.some((m) => m.id === settings.geminiModel)) {
+        set('geminiModel', fetched[0].id);
+      }
+    } catch {
+      setModels(GEMINI_MODELS);
+      alert('Could not fetch models, using default list.');
+    } finally {
+      setFetchingModels(false);
+    }
+  };
+
+  const modelOptions: GeminiModelOption[] = models.some((m) => m.id === settings.geminiModel)
+    ? models
+    : [{ id: settings.geminiModel, label: settings.geminiModel }, ...models];
 
   const handleSave = () => {
     saveSettings(settings);
@@ -77,6 +134,21 @@ export function Settings() {
             value={settings.geminiKey}
             onChange={(v) => set('geminiKey', v)}
             placeholder="AIza..."
+            action={
+              <button
+                type="button"
+                onClick={fetchModels}
+                disabled={fetchingModels}
+                className="btn-ghost shrink-0 !px-2.5 !py-1 text-xs"
+              >
+                {fetchingModels ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5" />
+                )}
+                {fetchingModels ? 'Fetching...' : 'Fetch Models'}
+              </button>
+            }
           />
           <Field
             label="Pixabay API Key"
@@ -95,7 +167,7 @@ export function Settings() {
               onChange={(e) => set('geminiModel', e.target.value)}
               className="input-dark appearance-none"
             >
-              {GEMINI_MODELS.map((m) => (
+              {modelOptions.map((m) => (
                 <option key={m.id} value={m.id}>{m.label}</option>
               ))}
             </select>
