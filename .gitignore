@@ -21,3 +21,12 @@ dist-ssr
 *.sln
 *.sw?
 .env
+
+# Python backend / local render output
+.venv/
+__pycache__/
+*.pyc
+build/
+output/
+client_secrets.json
+token.pickle
