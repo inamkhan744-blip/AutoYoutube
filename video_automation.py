@@ -5,13 +5,14 @@ The script reads the JSON payload produced by the web app
 (``title``, ``description``, ``tags``, ``script``, ``voiceId``, ``videoUrls``,
 ``thumbnailUrl``) and:
 
-1. synthesises the narration with edge-tts,
+1. synthesises the narration with edge-tts and writes word-timed subtitles,
 2. downloads the Pixabay stock clips with requests,
 3. stitches the clips with moviepy, looping / cutting them to the narration
    length,
 4. muxes the narration over the stitched video,
-5. downloads the thumbnail when one is provided,
-6. uploads the result to YouTube with the supplied SEO metadata.
+5. burns the Urdu subtitles into the video with ffmpeg,
+6. downloads the thumbnail when one is provided,
+7. uploads the result to YouTube with the supplied SEO metadata.
 
 Usage:
     python video_automation.py --input input.json --output output/final_video.mp4
@@ -29,6 +30,8 @@ import asyncio
 import json
 import os
 import pickle
+import shutil
+import subprocess
 import sys
 from math import ceil
 from pathlib import Path
@@ -40,7 +43,7 @@ from edge_tts import Communicate
 from moviepy import AudioFileClip, VideoFileClip, concatenate_videoclips
 
 SCOPES = ["https://www.googleapis.com/auth/youtube.upload"]
-DEFAULT_VOICE = "en-US-ChristopherNeural"
+DEFAULT_VOICE = "ur-PK-AsadNeural"
 DEFAULT_INPUT = "input.json"
 DEFAULT_OUTPUT = "output/final_video.mp4"
 DEFAULT_BUILD_DIR = "build"
@@ -51,6 +54,22 @@ TARGET_FPS = 30
 REQUEST_TIMEOUT = 60
 REQUEST_HEADERS = {"User-Agent": "AutoTube/1.0 (video automation)"}
 REQUIRED_FIELDS = ("script", "title", "videoUrls")
+
+# Subtitle styling: ~7 words per cue, and a cue break on a long pause.
+SUBTITLE_MAX_WORDS = 7
+SUBTITLE_MAX_GAP = 1.2
+SUBTITLE_FONT_NAME = "Noto Nastaliq Urdu"
+URDU_FONT_FILENAME = "NotoNastaliqUrdu.ttf"
+URDU_FONT_URLS = (
+    "https://github.com/google/fonts/raw/main/ofl/notonastaliqurdu/NotoNastaliqUrdu%5Bwght%5D.ttf",
+    "https://raw.githubusercontent.com/google/fonts/main/ofl/notonastaliqurdu/NotoNastaliqUrdu%5Bwght%5D.ttf",
+)
+URDU_SYSTEM_FONTS = (
+    "/usr/share/fonts/truetype/noto/NotoNastaliqUrdu-Regular.ttf",
+    "/usr/share/fonts/opentype/noto/NotoNastaliqUrdu-Regular.ttf",
+    "/usr/share/fonts/truetype/noto/NotoNaskhArabic-Regular.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+)
 
 
 def log(message: str) -> None:
@@ -85,19 +104,98 @@ def load_payload(path: Path) -> dict[str, Any]:
     return payload
 
 
-def synthesize_audio(script: str, voice: str, out_path: Path) -> Path:
-    """Generate the narration MP3 with edge-tts."""
+def _srt_timestamp(seconds: float) -> str:
+    """Format seconds as an SRT timestamp (HH:MM:SS,mmm)."""
+    total_ms = max(0, int(round(seconds * 1000)))
+    hours, total_ms = divmod(total_ms, 3_600_000)
+    minutes, total_ms = divmod(total_ms, 60_000)
+    secs, millis = divmod(total_ms, 1000)
+    return f"{hours:02d}:{minutes:02d}:{secs:02d},{millis:03d}"
+
+
+def _words_to_cues(words: list[tuple[str, float, float]]) -> list[tuple[float, float, str]]:
+    """Group timed words into readable subtitle cues."""
+    cues: list[tuple[float, float, str]] = []
+    current: list[str] = []
+    start = 0.0
+    end = 0.0
+
+    for text, word_start, word_end in words:
+        if current and (len(current) >= SUBTITLE_MAX_WORDS or word_start - end > SUBTITLE_MAX_GAP):
+            cues.append((start, end, " ".join(current)))
+            current = []
+        if not current:
+            start = word_start
+        current.append(text)
+        end = max(end, word_end)
+
+    if current:
+        cues.append((start, end, " ".join(current)))
+    # Keep each cue visible until the next one starts, but at least 0.6s.
+    for index in range(len(cues)):
+        cue_start, cue_end, text = cues[index]
+        if index + 1 < len(cues):
+            cue_end = max(cue_end, min(cues[index + 1][0], cue_start + 6.0))
+        cues[index] = (cue_start, max(cue_end, cue_start + 0.6), text)
+    return cues
+
+
+def _write_srt(cues: list[tuple[float, float, str]], path: Path) -> Path:
+    """Write cues to a UTF-8 SRT file."""
+    lines: list[str] = []
+    for index, (start, end, text) in enumerate(cues, start=1):
+        lines.append(str(index))
+        lines.append(f"{_srt_timestamp(start)} --> {_srt_timestamp(end)}")
+        lines.append(text)
+        lines.append("")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines), encoding="utf-8")
+    return path
+
+
+def synthesize_audio(script: str, voice: str, out_path: Path) -> tuple[Path, Path]:
+    """Generate the narration MP3 plus word-timed Urdu subtitles."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
     log(f"Generating narration with voice {voice!r}")
+    words: list[tuple[str, float, float]] = []
 
     async def _run() -> None:
-        await Communicate(script, voice).save(str(out_path))
+        communicate = Communicate(script, voice, boundary="WordBoundary")
+        with out_path.open("wb") as handle:
+            async for chunk in communicate.stream():
+                if chunk["type"] == "audio":
+                    handle.write(chunk["data"])
+                elif chunk["type"] in ("WordBoundary", "SentenceBoundary"):
+                    text = str(chunk.get("text") or "").strip()
+                    if not text:
+                        continue
+                    # edge-tts reports timings in 100-nanosecond ticks.
+                    offset = float(chunk.get("offset") or 0) / 1e7
+                    duration = float(chunk.get("duration") or 0) / 1e7
+                    words.append((text, offset, offset + duration))
 
     asyncio.run(_run())
 
     if not out_path.exists() or out_path.stat().st_size == 0:
         raise RuntimeError("edge-tts did not produce an audio file.")
-    return out_path
+
+    srt_path = out_path.with_suffix(".srt")
+    if not words:
+        # No boundary events: spread the script words over the audio duration.
+        audio = AudioFileClip(str(out_path))
+        total = float(audio.duration or 0)
+        audio.close()
+        tokens = script.split()
+        if total > 0 and tokens:
+            per_word = total / len(tokens)
+            words = [(token, i * per_word, (i + 1) * per_word) for i, token in enumerate(tokens)]
+
+    if words:
+        _write_srt(_words_to_cues(words), srt_path)
+        log(f"Wrote {len(words)} timed words to {srt_path}")
+    else:
+        log("WARNING: could not build subtitles for this narration")
+    return out_path, srt_path
 
 
 def download_file(url: str, dest: Path, session: requests.Session | None = None) -> Path:
@@ -200,6 +298,94 @@ def build_video(clip_paths: list[Path], audio_path: Path, out_path: Path) -> Pat
 
     if not out_path.exists() or out_path.stat().st_size == 0:
         raise RuntimeError("Rendering finished without producing a video file.")
+    return out_path
+
+
+def ensure_urdu_font(font_dir: Path) -> Path | None:
+    """Return a font that can render Urdu, downloading Noto Nastaliq if needed."""
+    font_dir.mkdir(parents=True, exist_ok=True)
+    dest = font_dir / URDU_FONT_FILENAME
+    if dest.exists() and dest.stat().st_size > 0:
+        return dest
+
+    for url in URDU_FONT_URLS:
+        try:
+            download_file(url, dest)
+            log(f"Downloaded Urdu font to {dest}")
+            return dest
+        except (requests.RequestException, RuntimeError) as exc:
+            log(f"WARNING: font download failed ({exc})")
+
+    for candidate in URDU_SYSTEM_FONTS:
+        if Path(candidate).exists():
+            log(f"Using system font {candidate}")
+            return Path(candidate)
+
+    return None
+
+
+def _ffmpeg_binary() -> str:
+    """Prefer the system ffmpeg, falling back to the one bundled with moviepy."""
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    try:
+        import imageio_ffmpeg
+
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:  # pragma: no cover - optional fallback
+        return "ffmpeg"
+
+
+def burn_subtitles(video_path: Path, srt_path: Path, font_path: Path | None, out_path: Path) -> Path:
+    """Burn the SRT subtitles into the video with ffmpeg (libass handles RTL)."""
+    if not srt_path.exists():
+        log("WARNING: no subtitle file, skipping burn-in")
+        return video_path
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    work_dir = srt_path.parent
+    fonts_dir = font_path.parent if font_path else work_dir
+    font_name = SUBTITLE_FONT_NAME if font_path else "Sans"
+    style = (
+        f"FontName={font_name},FontSize=24,PrimaryColour=&H00FFFFFF,"
+        "OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=0,Alignment=2,MarginV=32"
+    )
+    filter_spec = f"subtitles={srt_path.name}:fontsdir={fonts_dir.name}:force_style='{style}'"
+    command = [
+        _ffmpeg_binary(),
+        "-y",
+        "-i",
+        str(video_path.resolve()),
+        "-vf",
+        filter_spec,
+        "-c:v",
+        "libx264",
+        "-preset",
+        "medium",
+        "-crf",
+        "20",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "copy",
+        str(out_path.resolve()),
+    ]
+
+    log(f"Burning Urdu subtitles into {out_path}")
+    try:
+        completed = subprocess.run(command, cwd=str(work_dir), capture_output=True, text=True)
+    except OSError as exc:
+        log(f"WARNING: ffmpeg not available ({exc}); keeping video without subtitles")
+        return video_path
+
+    if completed.returncode != 0 or not out_path.exists() or out_path.stat().st_size == 0:
+        detail = (completed.stderr or "").strip().splitlines()[-1:] or ["unknown ffmpeg error"]
+        log(f"WARNING: subtitle burn-in failed ({detail[0]}); keeping video without subtitles")
+        out_path.unlink(missing_ok=True)
+        return video_path
+
+    log("Burned Urdu subtitles")
     return out_path
 
 
@@ -331,10 +517,20 @@ def main(argv: list[str] | None = None) -> int:
     script = str(payload["script"])
     voice = str(payload.get("voiceId") or DEFAULT_VOICE)
 
-    audio_path = synthesize_audio(script, voice, build_dir / "narration.mp3")
+    audio_path, srt_path = synthesize_audio(script, voice, build_dir / "narration.mp3")
     clip_paths = download_videos([str(url) for url in payload["videoUrls"]], build_dir / "clips")
     thumbnail_path = download_thumbnail(str(payload.get("thumbnailUrl") or ""), build_dir)
-    video_path = build_video(clip_paths, audio_path, Path(args.output))
+
+    output_path = Path(args.output)
+    rendered_path = build_video(clip_paths, audio_path, build_dir / "render.mp4")
+    font_path = ensure_urdu_font(build_dir / "fonts")
+    video_path = burn_subtitles(rendered_path, srt_path, font_path, output_path)
+
+    if video_path != output_path:
+        log("Copying the rendered video without burned subtitles")
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(video_path, output_path)
+        video_path = output_path
     log(f"Rendered video: {video_path}")
 
     if args.skip_upload:

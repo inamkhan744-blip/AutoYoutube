@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { TrendingUp, Video, Upload, Users, DollarSign, Eye } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { loadVideos } from '@/lib/storage';
-import type { StoredVideo, VideoStatus } from '@/lib/storage';
+import type { StoredVideo } from '@/lib/storage';
 import { StatusBadge } from '@/components/ui';
 
 function formatDate(iso: string): string {
@@ -26,19 +26,10 @@ const statIcons: Record<string, LucideIcon> = {
   revenue: DollarSign,
 };
 
-interface ActivityItem {
-  id: string;
-  title: string;
-  date: string;
-  duration: string;
-  niche: string;
-  status: VideoStatus;
-}
-
 export function Dashboard() {
   const [videos] = useState<StoredVideo[]>(() => loadVideos());
   const stats = buildStats(videos);
-  const recent: ActivityItem[] = [...videos]
+  const recent: StoredVideo[] = [...videos]
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .slice(0, 5);
 

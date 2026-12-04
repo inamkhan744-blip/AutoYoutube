@@ -10,29 +10,37 @@ export interface GenerationResult {
   clips: Clip[];
 }
 
-const SCRIPT_PROMPT = `You are a professional YouTube scriptwriter and SEO editor for faceless automation channels.
-Write a complete voiceover script for a video on the topic the user provides.
-The script must be between 300 and 500 words.
-Structure it with a strong hook in the first sentence, then engaging sections that build on each other, and end with a call to action to subscribe.
+const SCRIPT_PROMPT = `You are a professional YouTube scriptwriter and SEO editor for faceless Urdu narration channels.
+Write a complete voiceover script in URDU (Urdu script, not Roman Urdu, not Hindi) on the topic the user provides.
+LANGUAGE RULES (strict):
+- The "script", "youtubeTitle", "description" and "tags" values must be written in natural, fluent Urdu using Urdu script.
+- Never translate the script into English and never answer in English, even if the topic is given in English — localise the topic into Urdu.
+- The "keywords" value is the ONLY English field: they are Pixabay stock-footage search terms, so keep them short and in English.
+Structure the script with a strong hook in the first sentence, then engaging sections that build on each other, and end with a call to action to subscribe.
 Also write the YouTube metadata for this video:
-- a catchy, clickable title under 70 characters
-- a description of 2 to 4 short paragraphs that summarises the video and ends with a subscribe call to action
-- 5 to 10 SEO tags (1-3 words each, lowercase)
-Also derive 3 to 5 short stock-footage search keywords (1-3 words each, lowercase, generic visual subjects like "stormy ocean" or "city night") that match the story beats of the script.
+- a catchy, clickable Urdu title under 70 characters
+- an Urdu description of 2 to 4 short paragraphs that summarises the video and ends with a subscribe call to action
+- 5 to 10 Urdu SEO tags (1-3 words each)
+Also derive 5 to 8 short English stock-footage search keywords (1-3 words each, lowercase, generic visual subjects like "stormy ocean" or "city night") that match the story beats of the script, so there are enough distinct clips to cover the whole video.
 Respond ONLY with a JSON object in exactly this shape:
-{"script": "<the full voiceover script as plain paragraphs>", "youtubeTitle": "<catchy title>", "description": "<video description>", "tags": ["<tag>"], "keywords": ["<keyword 1>", "<keyword 2>"]}
+{"script": "<the full Urdu voiceover script as plain paragraphs>", "youtubeTitle": "<catchy Urdu title>", "description": "<Urdu video description>", "tags": ["<Urdu tag>"], "keywords": ["<english keyword 1>", "<english keyword 2>"]}
 Do not wrap the JSON in markdown code fences.`;
 
 export async function generateScriptVideo(opts: {
   topic: string;
   voice: string;
   niche: string;
+  lengthMins: number;
   geminiKey: string;
   pixabayKey: string;
   geminiModel: string;
   onStage?: (stage: 'script' | 'footage') => void;
 }): Promise<GenerationResult> {
-  const { topic, voice, niche, geminiKey, pixabayKey, geminiModel, onStage } = opts;
+  const { topic, voice, niche, lengthMins, geminiKey, pixabayKey, geminiModel, onStage } = opts;
+
+  // Roughly 140 spoken words per minute, so a 5 minute video needs ~700 words.
+  const words = Math.max(300, Math.round((lengthMins || 5) * 140));
+  const lengthInstruction = `The script must be about ${lengthMins || 5} minutes long when narrated (roughly ${Math.round(words * 0.9)}-${Math.round(words * 1.1)} words).`;
 
   if (!geminiKey) throw new Error('No Gemini API key found. Add one on the Settings page first.');
   if (!pixabayKey) throw new Error('No Pixabay API key found. Add one on the Settings page first.');
@@ -48,12 +56,16 @@ export async function generateScriptVideo(opts: {
         contents: [
           {
             role: 'user',
-            parts: [{ text: `${SCRIPT_PROMPT}\n\nTopic: ${topic}\nVoice style: ${voice}\nNiche: ${niche}` }],
+            parts: [
+              {
+                text: `${SCRIPT_PROMPT}\n\n${lengthInstruction}\nTopic: ${topic}\nVoice style: ${voice}\nNiche: ${niche}`,
+              },
+            ],
           },
         ],
         generationConfig: {
           temperature: 0.8,
-          maxOutputTokens: 2048,
+          maxOutputTokens: 8192,
           responseMimeType: 'application/json',
         },
       }),
@@ -113,7 +125,7 @@ export async function generateScriptVideo(opts: {
     ? parsed.tags.filter((t): t is string => typeof t === 'string' && t.trim().length > 0).slice(0, 10)
     : [];
   const keywords = Array.isArray(parsed.keywords)
-    ? parsed.keywords.filter((k): k is string => typeof k === 'string' && k.trim().length > 0).slice(0, 5)
+    ? parsed.keywords.filter((k): k is string => typeof k === 'string' && k.trim().length > 0).slice(0, 8)
     : [];
   const queries = keywords.length > 0 ? keywords : topic.toLowerCase().split(/\s+/).slice(0, 3);
 
@@ -124,24 +136,31 @@ export async function generateScriptVideo(opts: {
   return { script, youtubeTitle, description, tags, keywords: queries, clips };
 }
 
+// Aim for enough distinct clips that a long narration is not stuck looping one file.
+const TARGET_CLIP_COUNT = 10;
+
 async function fetchClips(queries: string[], pixabayKey: string): Promise<Clip[]> {
   const clips: Clip[] = [];
-  for (const q of queries.slice(0, 5)) {
-    if (clips.length >= 5) break;
+  const seen = new Set<number>();
+  for (const q of queries.slice(0, 8)) {
+    if (clips.length >= TARGET_CLIP_COUNT) break;
     try {
       const res = await fetch(
-        `https://pixabay.com/api/videos/?key=${encodeURIComponent(pixabayKey)}&q=${encodeURIComponent(q)}&per_page=3&safesearch=true`,
+        `https://pixabay.com/api/videos/?key=${encodeURIComponent(pixabayKey)}&q=${encodeURIComponent(q)}&per_page=5&safesearch=true`,
       );
       if (!res.ok) continue;
       const json = await res.json();
       const hits = Array.isArray(json?.hits) ? json.hits : [];
       for (const hit of hits) {
-        if (clips.length >= 5) break;
+        if (clips.length >= TARGET_CLIP_COUNT) break;
+        const id = typeof hit.id === 'number' ? hit.id : NaN;
+        if (seen.has(id)) continue;
         const variants = hit?.videos ?? {};
         const chosen = variants.medium ?? variants.small ?? null;
         if (!chosen || typeof chosen.url !== 'string') continue;
+        if (!Number.isNaN(id)) seen.add(id);
         clips.push({
-          id: typeof hit.id === 'number' ? hit.id : Math.random(),
+          id: Number.isNaN(id) ? Math.random() : id,
           duration: typeof hit.duration === 'number' ? hit.duration : 0,
           image: '',
           url: chosen.url,

@@ -51,13 +51,14 @@ const RETIRED_MODELS = ['gemini-1.5-flash', 'gemini-1.5-pro', 'gemini-1.0-pro'];
 
 // Edge-TTS voices used by the Python renderer.
 export const EDGE_TTS_VOICES = [
+  { id: 'ur-PK-AsadNeural', label: 'ur-PK-AsadNeural (Urdu Male)' },
+  { id: 'ur-PK-UzmaNeural', label: 'ur-PK-UzmaNeural (Urdu Female)' },
+  { id: 'ur-IN-GulNeural', label: 'ur-IN-GulNeural (Urdu India Female)' },
   { id: 'en-US-ChristopherNeural', label: 'en-US-ChristopherNeural (US Male)' },
   { id: 'en-GB-SoniaNeural', label: 'en-GB-SoniaNeural (UK Female)' },
-  { id: 'en-US-AriaNeural', label: 'en-US-AriaNeural (US Female)' },
-  { id: 'en-AU-NatashaNeural', label: 'en-AU-NatashaNeural (AU Female)' },
 ];
 
-export const DEFAULT_VOICE = 'en-US-ChristopherNeural';
+export const DEFAULT_VOICE = 'ur-PK-AsadNeural';
 
 const defaultSettings: AppSettings = {
   geminiKey: '',
@@ -99,6 +100,10 @@ export function loadSettings(): AppSettings {
     // Swap out models Google has retired so generation does not 404.
     if (!merged.geminiModel || RETIRED_MODELS.includes(merged.geminiModel)) {
       merged.geminiModel = defaultSettings.geminiModel;
+    }
+    // Videos are narrated in Urdu now; move the old English default over.
+    if (!merged.voice || merged.voice === 'en-US-ChristopherNeural') {
+      merged.voice = DEFAULT_VOICE;
     }
     return merged;
   } catch {

@@ -79,6 +79,7 @@ export function CreateVideo() {
         topic: title.trim(),
         voice,
         niche,
+        lengthMins: Number.parseInt(length, 10) || 5,
         geminiKey: settings.geminiKey,
         pixabayKey: settings.pixabayKey,
         geminiModel: settings.geminiModel,
