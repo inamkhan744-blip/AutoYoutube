@@ -20,10 +20,31 @@ import {
   Download,
   Volume2,
   ChevronDown,
+  Camera,
+  BookOpen,
+  Swords,
+  Moon,
+  Palette,
+  Cpu,
+  Leaf,
+  Wand2,
 } from 'lucide-react';
 import { generateScriptVideo } from '@/lib/generate';
 import type { GenerationResult } from '@/lib/generate';
-import { loadSettings, addVideo, saveSettings, EDGE_TTS_VOICES, updateVideoClips, updateVideoScript, trackUsage, takeCreatePrefill } from '@/lib/storage';
+import {
+  loadSettings,
+  addVideo,
+  saveSettings,
+  EDGE_TTS_VOICES,
+  updateVideoClips,
+  updateVideoScript,
+  updateVideoVisualStyle,
+  trackUsage,
+  takeCreatePrefill,
+  VISUAL_STYLES,
+  DEFAULT_VISUAL_STYLE,
+} from '@/lib/storage';
+import type { VisualStyle } from '@/lib/storage';
 
 type Phase = 'idle' | 'script' | 'footage' | 'done' | 'error';
 
@@ -74,6 +95,7 @@ export function CreateVideo() {
   const [title, setTitle] = useState('');
   const [length, setLength] = useState('5 mins');
   const [aspectRatio, setAspectRatio] = useState<'16:9' | '9:16'>('16:9');
+  const [visualStyle, setVisualStyle] = useState<VisualStyle>(DEFAULT_VISUAL_STYLE);
   const [template, setTemplate] = useState('');
   const [voice, setVoice] = useState(() => loadSettings().voice);
   const [niche, setNiche] = useState('Islamic History');
@@ -151,6 +173,7 @@ export function CreateVideo() {
         geminiKey: settings.geminiKey,
         pixabayKey: settings.pixabayKey,
         geminiModel: settings.geminiModel,
+        visualStyle,
         onStage: (stage) => setPhase(stage),
       });
       setResult(res);
@@ -174,6 +197,7 @@ export function CreateVideo() {
         niche,
         voice,
         aspectRatio,
+        visualStyle,
         thumbnailUrl: thumbnailUrl.trim(),
         script: res.script,
         clips: res.clips,
@@ -331,6 +355,58 @@ export function CreateVideo() {
             <div className="flex items-end">
               <p className="text-xs text-slate-500">Vertical renders are cropped for Shorts/Reels/TikTok.</p>
             </div>
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-slate-300">Visual Style</label>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {VISUAL_STYLES.map((style) => {
+                const Icon =
+                  style.id === 'cartoon3d'
+                    ? Wand2
+                    : style.id === 'action'
+                      ? Swords
+                      : style.id === 'devotional'
+                        ? BookOpen
+                        : style.id === 'noir'
+                          ? Moon
+                          : style.id === 'vintage'
+                            ? Palette
+                            : style.id === 'tech'
+                              ? Cpu
+                              : style.id === 'nature'
+                                ? Leaf
+                                : Camera;
+                const active = visualStyle === style.id;
+                return (
+                  <button
+                    key={style.id}
+                    type="button"
+                    onClick={() => {
+                      setVisualStyle(style.id);
+                      if (savedVideoId) updateVideoVisualStyle(savedVideoId, style.id);
+                    }}
+                    title={style.blurb}
+                    className={`flex items-start gap-2 rounded-xl border p-2.5 text-left transition-all duration-200 ${
+                      active
+                        ? 'border-emerald-500/40 bg-emerald-500/10'
+                        : 'border-surface-border bg-surface-1 hover:border-slate-600'
+                    }`}
+                  >
+                    <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${active ? 'text-emerald-400' : 'text-slate-500'}`} />
+                    <span className="min-w-0">
+                      <span className={`block truncate text-xs font-medium ${active ? 'text-emerald-200' : 'text-slate-300'}`}>
+                        {style.label}
+                      </span>
+                      <span className="mt-0.5 block text-[10px] leading-snug text-slate-500">{style.blurb}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="mt-1.5 text-xs text-slate-500">
+              Style changes the script direction, the footage searched and the colour grade of the render.
+            </p>
           </div>
 
           <div>

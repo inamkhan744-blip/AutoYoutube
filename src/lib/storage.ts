@@ -42,6 +42,114 @@ export interface AppSettings {
   watermarkText: string;
 }
 
+// Visual styles shape the script direction, the stock footage that is searched
+// and the cinematic colour grade applied by the renderer.
+export type VisualStyle =
+  | 'cinematic'
+  | 'documentary'
+  | 'cartoon3d'
+  | 'action'
+  | 'anime'
+  | 'devotional'
+  | 'vintage'
+  | 'noir'
+  | 'tech'
+  | 'nature';
+
+export interface VisualStyleOption {
+  id: VisualStyle;
+  label: string;
+  blurb: string;
+  keywords: string[];
+  promptHint: string;
+}
+
+export const VISUAL_STYLES: VisualStyleOption[] = [
+  {
+    id: 'cinematic',
+    label: 'Cinematic Realistic',
+    blurb: 'Film-like colour, contrast and depth. Default look.',
+    keywords: ['cinematic', 'dramatic sky', 'slow motion', 'landscape'],
+    promptHint:
+      'Write it like a cinematic documentary short: vivid scene-setting, sensory detail, natural pacing. Scenes should feel like real filmed footage.',
+  },
+  {
+    id: 'documentary',
+    label: 'Documentary',
+    blurb: 'Clean, neutral, factual tone.',
+    keywords: ['documentary', 'archive', 'history', 'landscape'],
+    promptHint:
+      'Write it like a serious documentary narration: factual, measured, clear structure with dates and names where known.',
+  },
+  {
+    id: 'cartoon3d',
+    label: 'Islamic 3D Cartoon',
+    blurb: 'Family-friendly animated 3D look with bright colours.',
+    keywords: ['3d animation', 'cartoon', 'animated character', 'colorful animation'],
+    promptHint:
+      'Write it for a family-friendly 3D animated Islamic cartoon: simple warm language children and parents can follow, visual scene beats, gentle moral lessons. Describe scenes as if they were animated (e.g. soft-lit desert, stylised camel caravan, glowing lanterns) rather than graphic or realistic violence.',
+  },
+  {
+    id: 'action',
+    label: 'Epic Action / Fighting',
+    blurb: 'Fast cinematic action grade for battle and hero stories.',
+    keywords: ['action', 'battle', 'warrior', 'sword', 'horses', 'desert'],
+    promptHint:
+      'Write a tense, fast-paced action narrative with clear hero and stakes. Keep it non-graphic: implied combat, courage and consequences, no gore or glorified violence.',
+  },
+  {
+    id: 'anime',
+    label: 'Anime',
+    blurb: 'Vivid, stylised animation look.',
+    keywords: ['anime', 'animation', 'illustration', 'colorful animation'],
+    promptHint:
+      'Write it like an anime episode: dramatic inner monologue, strong emotional beats, vivid imagery and clear scene transitions.',
+  },
+  {
+    id: 'devotional',
+    label: 'Islamic Devotional',
+    blurb: 'Calm, respectful tone with mosques and nature.',
+    keywords: ['mosque', 'arabic calligraphy', 'praying hands', 'night sky', 'clouds'],
+    promptHint:
+      'Write a calm, respectful devotional narration: reflection, gratitude and moral lessons, soft pacing, no dramatic hype.',
+  },
+  {
+    id: 'vintage',
+    label: 'Vintage Film',
+    blurb: 'Old-film grain and faded warm tones.',
+    keywords: ['vintage', 'old film', 'black and white', 'archive'],
+    promptHint: 'Write it like a classic narrated history reel from the mid twentieth century.',
+  },
+  {
+    id: 'noir',
+    label: 'Dark Noir',
+    blurb: 'Moody black-and-white mystery grade.',
+    keywords: ['night', 'rain', 'city night', 'fog', 'silhouette'],
+    promptHint:
+      'Write a moody mystery narration with atmosphere and suspense. Keep it tasteful, no horror or graphic content.',
+  },
+  {
+    id: 'tech',
+    label: 'Neon Tech',
+    blurb: 'Cool futuristic colour grade.',
+    keywords: ['technology', 'circuit', 'abstract', 'city lights', 'neon'],
+    promptHint: 'Write an energetic future-focused narration about technology, progress and its impact.',
+  },
+  {
+    id: 'nature',
+    label: 'Nature Calm',
+    blurb: 'Soft natural tones for calm storytelling.',
+    keywords: ['nature', 'mountains', 'forest', 'river', 'sunrise'],
+    promptHint: 'Write a calm, reflective nature-led narration with rich visual description.',
+  },
+];
+
+export const DEFAULT_VISUAL_STYLE: VisualStyle = 'cinematic';
+
+export function visualStyleOption(id?: string): VisualStyleOption {
+  return VISUAL_STYLES.find((s) => s.id === id) ?? VISUAL_STYLES[0];
+}
+
 export type VideoStatus = 'Queued' | 'Pending' | 'Rendering' | 'Rendered' | 'Uploaded' | 'Failed';
 
 export type RenderStatus = 'idle' | 'queued' | 'in_progress' | 'completed' | 'failed';
@@ -59,6 +167,7 @@ export interface StoredVideo {
   voice: string;
   thumbnailUrl: string;
   aspectRatio: '16:9' | '9:16';
+  visualStyle: VisualStyle;
   script: string;
   favorite?: boolean;
   notes?: string;
@@ -182,6 +291,7 @@ export function loadVideos(): StoredVideo[] {
       voice: v.voice ?? DEFAULT_VOICE,
       thumbnailUrl: v.thumbnailUrl ?? '',
       aspectRatio: (v.aspectRatio === '9:16' ? '9:16' : '16:9'),
+      visualStyle: visualStyleOption(v.visualStyle).id,
       script: cleanScript(v.script),
       favorite: v.favorite === true,
       notes: typeof v.notes === 'string' ? v.notes : '',
@@ -237,6 +347,10 @@ export function toggleVideoFavorite(id: string): void {
 export function updateVideoNotes(id: string, notes: string): void {
   const videos = loadVideos().map((v) => (v.id === id ? { ...v, notes } : v));
   saveVideos(videos);
+}
+
+export function updateVideoVisualStyle(id: string, visualStyle: VisualStyle): void {
+  saveVideos(loadVideos().map((v) => (v.id === id ? { ...v, visualStyle } : v)));
 }
 
 export function duplicateVideo(id: string): StoredVideo | null {

@@ -79,6 +79,27 @@ RENDER_PRESETS = {
     "balanced": ("medium", "20"),
     "high": ("slow", "18"),
 }
+# Colour grades applied per visual style, so the same stock footage reads as
+# cinematic, animated, action, vintage and so on. Values are ffmpeg filters.
+STYLE_GRADES = {
+    "cinematic": "eq=contrast=1.06:saturation=1.08:gamma=0.98,unsharp=3:3:0.25,vignette=PI/6",
+    "documentary": "eq=contrast=1.03:saturation=1.0:brightness=0.005",
+    "cartoon3d": "eq=contrast=1.12:saturation=1.35:brightness=0.02,unsharp=5:5:0.8",
+    "action": "eq=contrast=1.15:saturation=1.12,unsharp=5:5:0.5,vignette=PI/5",
+    "anime": "eq=contrast=1.1:saturation=1.3:brightness=0.01,unsharp=5:5:0.6",
+    "devotional": "eq=contrast=1.03:saturation=0.95:gamma=1.02",
+    "vintage": "curves=vintage,noise=alls=10:allf=t+u,eq=contrast=1.05",
+    "noir": "hue=s=0,eq=contrast=1.22:brightness=-0.02,vignette=PI/4",
+    "tech": "colorbalance=bs=0.1:gm=0.03,eq=saturation=1.18:contrast=1.07",
+    "nature": "eq=contrast=1.04:saturation=1.05:gamma=1.01",
+}
+DEFAULT_VISUAL_STYLE = "cinematic"
+
+
+def style_grade_for(visual_style: Any) -> str:
+    """Return the ffmpeg colour grade for a visual style id (empty if none)."""
+    key = str(visual_style or "").strip().lower()
+    return STYLE_GRADES.get(key, STYLE_GRADES[DEFAULT_VISUAL_STYLE])
 # YouTube plays back around -14 LUFS; normalise so videos sound consistent.
 AUDIO_FILTERS = "highpass=f=80,loudnorm=I=-14:TP=-1.5:LRA=11"
 # edge-tts occasionally returns no audio (rate limit / overloaded voice).
@@ -561,13 +582,15 @@ def burn_subtitles(
     position: str = "bottom",
     quality: str = "balanced",
     watermark_text: str = "",
+    visual_style: str = DEFAULT_VISUAL_STYLE,
 ) -> Path:
-    """Burn the subtitles (and optional channel watermark) into the video."""
+    """Grade the footage, then burn the subtitles and watermark into the video."""
     has_subtitles = srt_path.exists()
     watermark_text = str(watermark_text or "").strip()
+    grade = style_grade_for(visual_style)
 
-    if not has_subtitles and not watermark_text:
-        log("WARNING: no subtitle file or watermark, skipping overlay pass")
+    if not has_subtitles and not watermark_text and not grade:
+        log("WARNING: no subtitle file, watermark or grade, skipping overlay pass")
         return video_path
     if not has_subtitles:
         log("WARNING: no subtitle file, only the watermark will be burned in")
@@ -578,6 +601,8 @@ def burn_subtitles(
     font_name = SUBTITLE_FONT_NAME if font_path else "Sans"
 
     filters: list[str] = []
+    if grade:
+        filters.append(grade)
     if has_subtitles:
         alignment = {"top": 8, "center": 5}.get(str(position or "bottom").strip().lower(), 2)
         margin_v = {"top": 60, "center": 0}.get(str(position or "bottom").strip().lower(), 48)
@@ -844,6 +869,7 @@ def main(argv: list[str] | None = None) -> int:
         position=str(payload.get("subtitlePosition") or "bottom"),
         quality=quality,
         watermark_text=watermark_text,
+        visual_style=str(payload.get("visualStyle") or DEFAULT_VISUAL_STYLE),
     )
 
     if video_path != output_path:

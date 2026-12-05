@@ -1,5 +1,5 @@
-import { cleanScript } from '@/lib/storage';
-import type { Clip } from '@/lib/storage';
+import { cleanScript, visualStyleOption } from '@/lib/storage';
+import type { Clip, VisualStyle } from '@/lib/storage';
 
 export interface GenerationResult {
   script: string;
@@ -10,7 +10,8 @@ export interface GenerationResult {
   clips: Clip[];
 }
 
-function buildScriptPrompt(niche: string): string {
+function buildScriptPrompt(niche: string, visualStyle?: string): string {
+  const style = visualStyleOption(visualStyle);
   const isIslamic = /islam|muslim|quran|hadith|prophet|sahaba|anbiya/i.test(niche);
   const nicheLine = isIslamic
     ? 'CHANNEL NICHE: Islamic history and moral stories. Base the script only on authentic Quranic stories, authentic Hadith, the lives of the Prophets (peace be upon them), the Sahaba, and well-documented events of Islamic history. Every video must end with a clear moral lesson drawn from the story.'
@@ -29,6 +30,7 @@ function buildScriptPrompt(niche: string): string {
     'Write a complete voiceover script in URDU (Urdu script, not Roman Urdu, not Hindi) on the topic the user provides.\n\n' +
     nicheLine + '\n\n' +
     authenticity +
+    'VISUAL STYLE: ' + style.label + '. ' + style.promptHint + '\n\n' +
     'TONE: engaging, cinematic storytelling - simple, fluent Urdu a general audience can follow. No sensationalism, no horror or fear framing, no mention of music or sound effects.\n\n' +
     'LANGUAGE RULES (strict):\n' +
     '- The "script", "youtubeTitle", "description" and "tags" values must be written in natural, fluent Urdu using Urdu script.\n' +
@@ -61,9 +63,11 @@ export async function generateScriptVideo(opts: {
   geminiKey: string;
   pixabayKey: string;
   geminiModel: string;
+  visualStyle?: VisualStyle | string;
   onStage?: (stage: 'script' | 'footage') => void;
 }): Promise<GenerationResult> {
-  const { topic, voice, niche, lengthMins, geminiKey, pixabayKey, geminiModel, onStage } = opts;
+  const { topic, voice, niche, lengthMins, geminiKey, pixabayKey, geminiModel, visualStyle, onStage } = opts;
+  const style = visualStyleOption(visualStyle);
 
   const words = Math.max(300, Math.round((lengthMins || 5) * 140));
   const lengthInstruction = 'The script must be about ' + (lengthMins || 5) + ' minutes long when narrated (roughly ' + Math.round(words * 0.9) + '-' + Math.round(words * 1.1) + ' words).';
@@ -83,7 +87,18 @@ export async function generateScriptVideo(opts: {
             role: 'user',
             parts: [
               {
-                text: buildScriptPrompt(niche) + '\n\n' + lengthInstruction + '\nTopic: ' + topic + '\nVoice style: ' + voice + '\nNiche: ' + niche,
+                text:
+                  buildScriptPrompt(niche, style.id) +
+                  '\n\n' +
+                  lengthInstruction +
+                  '\nTopic: ' +
+                  topic +
+                  '\nVoice style: ' +
+                  voice +
+                  '\nNiche: ' +
+                  niche +
+                  '\nVisual style: ' +
+                  style.label,
               },
             ],
           },
@@ -150,7 +165,12 @@ export async function generateScriptVideo(opts: {
   const keywords = Array.isArray(parsed.keywords)
     ? parsed.keywords.filter((k): k is string => typeof k === 'string' && k.trim().length > 0).slice(0, 8)
     : [];
-  const queries = keywords.length > 0 ? keywords : fallbackKeywords(niche);
+  // Blend the AI's story-beat keywords with the chosen style's signature look
+  // so footage matches both the topic and the visual style.
+  const queries =
+    keywords.length > 0
+      ? [...keywords.slice(0, 5), ...style.keywords.slice(0, 3)]
+      : [...style.keywords.slice(0, 4), ...fallbackKeywords(niche).slice(0, 4)];
 
   onStage?.('footage');
   const clips = await fetchClips(queries, pixabayKey);
