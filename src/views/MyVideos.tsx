@@ -11,8 +11,16 @@ import {
   CheckCircle2,
   Loader2,
   AlertTriangle,
+  Star,
+  Play,
+  Pencil,
+  StickyNote,
+  CheckSquare,
+  Square,
+  ArrowUpDown,
+  Copy as CopyIcon,
 } from 'lucide-react';
-import { loadVideos, updateVideoStatus, loadSettings, saveVideos, trackUsage } from '@/lib/storage';
+import { loadVideos, updateVideoStatus, loadSettings, saveVideos, trackUsage, duplicateVideo, toggleVideoFavorite, updateVideoNotes, updateVideoScript, updateVideoClips } from '@/lib/storage';
 import type { StoredVideo, VideoStatus, RenderStatus } from '@/lib/storage';
 import { parseRepo, commitFile, triggerWorkflow, listRecentRuns, getRun, renderStatusToVideoStatus } from '@/lib/github';
 import { StatusBadge } from '@/components/ui';
@@ -54,6 +62,14 @@ function VideoDetail({ video, onClose }: { video: StoredVideo; onClose: () => vo
         <div className="max-h-60 overflow-y-auto rounded-xl border border-surface-border bg-surface-2 p-4">
           <p className="whitespace-pre-line text-sm leading-relaxed text-slate-300">{video.script}</p>
         </div>
+        {video.notes && (
+          <>
+            <p className="mb-2 mt-4 inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+              <StickyNote className="h-3.5 w-3.5 text-emerald-400" /> Notes
+            </p>
+            <p className="text-sm text-slate-300">{video.notes}</p>
+          </>
+        )}
 
         {video.clips.length > 0 && (
           <>
@@ -80,13 +96,69 @@ function VideoDetail({ video, onClose }: { video: StoredVideo; onClose: () => vo
   );
 }
 
+function VideoPreview({ clips, title }: { clips: StoredVideo['clips']; title: string }) {
+  const [idx, setIdx] = useState(0);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    setIdx(0);
+  }, [clips]);
+  if (!clips || clips.length === 0) {
+    return <p className="p-6 text-center text-sm text-slate-500">No clips to preview.</p>;
+  }
+  const clip = clips[idx];
+  return (
+    <div className="space-y-3">
+      <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black">
+        <video
+          ref={videoRef}
+          key={clip.id}
+          src={clip.url}
+          autoPlay
+          controls
+          playsInline
+          onEnded={() => setIdx((i) => (i + 1 < clips.length ? i + 1 : i))}
+          className="h-full w-full"
+        />
+        <div className="pointer-events-none absolute bottom-3 left-3 right-3 flex items-center justify-between text-xs text-white/80">
+          <span className="rounded bg-black/60 px-2 py-1">{title}</span>
+          <span className="rounded bg-black/60 px-2 py-1">{idx + 1} / {clips.length}</span>
+        </div>
+      </div>
+      <div className="flex items-center justify-between gap-2">
+        <button disabled={idx === 0} onClick={() => setIdx((i) => Math.max(0, i - 1))} className="btn-ghost !py-1.5 !px-3 text-xs disabled:opacity-40">Prev</button>
+        <div className="flex gap-1 overflow-x-auto">
+          {clips.map((c, i) => (
+            <button
+              key={c.id}
+              onClick={() => setIdx(i)}
+              className={`h-2 w-6 rounded-full ${i === idx ? 'bg-emerald-400' : 'bg-slate-600'}`}
+              aria-label={`Clip ${i + 1}`}
+            />
+          ))}
+        </div>
+        <button disabled={idx === clips.length - 1} onClick={() => setIdx((i) => Math.min(clips.length - 1, i + 1))} className="btn-ghost !py-1.5 !px-3 text-xs disabled:opacity-40">Next</button>
+      </div>
+    </div>
+  );
+}
+
 export function MyVideos() {
   const [videos, setVideos] = useState<StoredVideo[]>(() => loadVideos());
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<'All' | VideoStatus>('All');
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [message, setMessage] = useState('');
   const [detailId, setDetailId] = useState<string | null>(null);
   const [renderingId, setRenderingId] = useState<string | null>(null);
+  const [sortBy, setSortBy] = useState<'date' | 'title' | 'status' | 'favorite'>('date');
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editScript, setEditScript] = useState('');
+  const [editTitle, setEditTitle] = useState('');
+  const [editDesc, setEditDesc] = useState('');
+  const [editTags, setEditTags] = useState('');
+  const [notesDraft, setNotesDraft] = useState('');
   const messageTimer = useRef<number | undefined>(undefined);
   const pollTimers = useRef<Record<string, number>>({});
 
@@ -164,6 +236,9 @@ export function MyVideos() {
         musicEnabled: s.musicEnabled,
         musicUrl: s.musicUrl,
         musicVolume: s.musicVolume,
+        subtitleFontSize: s.subtitleFontSize,
+        subtitleColor: s.subtitleColor,
+        subtitlePosition: s.subtitlePosition,
       };
       const startedAt = new Date().toISOString();
       await commitFile(
@@ -252,10 +327,30 @@ export function MyVideos() {
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return videos
-      .filter((v) => (filter === 'All' || v.status === filter) && (!q || v.title.toLowerCase().includes(q)))
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  }, [videos, query, filter]);
+    const base = videos.filter(
+      (v) => (filter === 'All' || v.status === filter) && (!favoritesOnly || v.favorite) && (!q || v.title.toLowerCase().includes(q) || (v.niche || '').toLowerCase().includes(q)),
+    );
+    const sorters: Record<string, (a: StoredVideo, b: StoredVideo) => number> = {
+      date: (a, b) => b.createdAt.localeCompare(a.createdAt),
+      title: (a, b) => a.title.localeCompare(b.title),
+      status: (a, b) => a.status.localeCompare(b.status),
+      favorite: (a, b) => (b.favorite ? 1 : 0) - (a.favorite ? 1 : 0) || b.createdAt.localeCompare(a.createdAt),
+    };
+    return [...base].sort(sorters[sortBy]);
+  }, [videos, query, filter, sortBy]);
+
+  const bulkRender = async () => {
+    const targets = videos.filter((v) => selected.has(v.id));
+    if (targets.length === 0) {
+      setMessage('Select at least one video to render.');
+      return;
+    }
+    for (const v of targets) {
+      await renderOnGitHub(v);
+      await new Promise((r) => window.setTimeout(r, 500));
+    }
+    setSelected(new Set());
+  };
 
   const queueForRender = (video: StoredVideo) => {
     updateVideoStatus(video.id, 'Queued');
@@ -279,6 +374,9 @@ export function MyVideos() {
       musicEnabled: s.musicEnabled,
       musicUrl: s.musicUrl,
       musicVolume: s.musicVolume,
+      subtitleFontSize: s.subtitleFontSize,
+      subtitleColor: s.subtitleColor,
+      subtitlePosition: s.subtitlePosition,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -346,7 +444,7 @@ export function MyVideos() {
         </div>
       )}
 
-      {/* Status filters */}
+      {/* Status filters + sort + bulk */}
       <div className="flex flex-wrap items-center gap-2">
         <ListFilter className="h-4 w-4 text-slate-500" />
         {filters.map((f) => (
@@ -362,6 +460,31 @@ export function MyVideos() {
             {f}
           </button>
         ))}
+        <button
+          type="button"
+          onClick={() => setFavoritesOnly((o) => !o)}
+          className={`rounded-full border px-3 py-1.5 text-xs font-medium ${favoritesOnly ? 'border-amber-400/30 bg-amber-400/10 text-amber-300' : 'border-surface-border bg-surface-1 text-slate-400'}`}
+        >
+          <Star className="mr-1 inline h-3 w-3" /> Favorites
+        </button>
+        <div className="ml-auto flex items-center gap-2">
+          <ArrowUpDown className="h-4 w-4 text-slate-500" />
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as any)}
+            className="input-dark !py-1.5 !text-xs"
+          >
+            <option value="date">Sort: Newest</option>
+            <option value="title">Sort: Title</option>
+            <option value="status">Sort: Status</option>
+            <option value="favorite">Sort: Favorites</option>
+          </select>
+          {selected.size > 0 && (
+            <button onClick={() => void bulkRender()} className="btn-primary !py-1.5 !px-3 !text-xs">
+              <CloudUpload className="h-3.5 w-3.5" /> Render selected ({selected.size})
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Desktop table */}
@@ -369,6 +492,7 @@ export function MyVideos() {
         <table className="w-full text-left text-sm">
           <thead>
             <tr className="border-b border-surface-border text-xs uppercase tracking-wider text-slate-500">
+              <th className="px-3 py-3.5 font-medium w-8"></th>
               <th className="px-5 py-3.5 font-medium">Title</th>
               <th className="px-5 py-3.5 font-medium">Date Created</th>
               <th className="px-5 py-3.5 font-medium">Duration</th>
@@ -379,6 +503,21 @@ export function MyVideos() {
           <tbody className="divide-y divide-surface-border">
             {filtered.map((v) => (
               <tr key={v.id} className="cursor-pointer transition-colors duration-200 hover:bg-surface-2/60" onClick={() => setDetailId(v.id)}>
+                <td className="px-3 py-4" onClick={(e) => e.stopPropagation()}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelected((prev) => {
+                        const n = new Set(prev);
+                        if (n.has(v.id)) n.delete(v.id); else n.add(v.id);
+                        return n;
+                      });
+                    }}
+                    className="text-slate-400 hover:text-emerald-400"
+                  >
+                    {selected.has(v.id) ? <CheckSquare className="h-4 w-4 text-emerald-400" /> : <Square className="h-4 w-4" />}
+                  </button>
+                </td>
                 <td className="max-w-[280px] px-5 py-4">
                   <p className="truncate font-medium text-slate-100">{v.title}</p>
                   <p className="mt-0.5 text-xs text-slate-500">{v.niche}</p>
@@ -387,7 +526,48 @@ export function MyVideos() {
                 <td className="px-5 py-4 text-slate-400">{v.duration}</td>
                 <td className="px-5 py-4"><StatusBadge status={v.status} /></td>
                 <td className="px-5 py-4 text-right" onClick={(e) => e.stopPropagation()}>
-                  <div className="flex items-center justify-end gap-2">
+                  <div className="flex items-center justify-end gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => { toggleVideoFavorite(v.id); setVideos(loadVideos()); }}
+                      className="btn-ghost !py-1.5 !px-2 text-xs"
+                      title="Toggle favorite"
+                    >
+                      <Star className={`h-3.5 w-3.5 ${v.favorite ? 'fill-amber-400 text-amber-400' : 'text-slate-500'}`} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewId(v.id)}
+                      className="btn-ghost !py-1.5 !px-2 text-xs"
+                      title="Preview clips"
+                    >
+                      <Play className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingId(v.id);
+                        setEditTitle(v.youtubeTitle || v.title);
+                        setEditScript(v.script);
+                        setEditDesc(v.description);
+                        setEditTags(v.tags.join(', '));
+                      }}
+                      className="btn-ghost !py-1.5 !px-2 text-xs"
+                      title="Edit script & metadata"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const c = duplicateVideo(v.id);
+                        if (c) { setVideos(loadVideos()); setMessage('Video duplicated.'); }
+                      }}
+                      className="btn-ghost !py-1.5 !px-2 text-xs"
+                      title="Duplicate"
+                    >
+                      <CopyIcon className="h-3.5 w-3.5" />
+                    </button>
                     {v.renderRunUrl && (
                       <a
                         href={v.renderRunUrl}
@@ -415,6 +595,16 @@ export function MyVideos() {
                         {v.status === 'Failed' ? 'Retry render' : 'Render on GitHub'}
                       </button>
                     )}
+                    <button
+                      className="btn-ghost !py-1.5 !px-3 text-xs"
+                      onClick={() => {
+                        const text = `Title: ${v.youtubeTitle || v.title}\n\nDescription:\n${v.description}\n\nTags: ${v.tags.join(', ')}`;
+                        navigator.clipboard.writeText(text).catch(() => {});
+                        setMessage('Metadata copied to clipboard.');
+                      }}
+                    >
+                      <CopyIcon className="h-3.5 w-3.5" /> Copy Meta
+                    </button>
                     <button className="btn-ghost !py-1.5 !px-3 text-xs" onClick={() => downloadPayload(v)}>
                       <Download className="h-3.5 w-3.5" /> Download Payload (JSON)
                     </button>
@@ -424,7 +614,7 @@ export function MyVideos() {
             ))}
             {filtered.length === 0 && (
               <tr>
-                <td colSpan={5} className="px-5 py-12 text-center text-slate-500">
+                <td colSpan={6} className="px-5 py-12 text-center text-slate-500">
                   {videos.length === 0
                     ? 'No videos yet. Generate your first one on the Create Video page.'
                     : 'No videos match your search or filter.'}
@@ -487,6 +677,84 @@ export function MyVideos() {
       </div>
 
       {detailVideo && <VideoDetail video={detailVideo} onClose={() => setDetailId(null)} />}
+
+      {/* Preview player */}
+      {previewId && (() => {
+        const v = videos.find((x) => x.id === previewId);
+        if (!v) return null;
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <div className="absolute inset-0 bg-black/80 backdrop-blur-sm" onClick={() => setPreviewId(null)} />
+            <div className="card relative z-10 w-full max-w-3xl bg-surface-1 p-4">
+              <div className="mb-3 flex items-center justify-between">
+                <h3 className="text-sm font-bold text-white">Preview: {v.title}</h3>
+                <button onClick={() => setPreviewId(null)} className="btn-ghost !px-2 !py-1 text-xs">Close</button>
+              </div>
+              <VideoPreview clips={v.clips} title={v.youtubeTitle || v.title} />
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Edit script & metadata */}
+      {editingId && (() => {
+        const v = videos.find((x) => x.id === editingId);
+        if (!v) return null;
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={() => setEditingId(null)} />
+            <div className="card relative z-10 max-h-[85vh] w-full max-w-2xl overflow-y-auto bg-surface-1 p-6">
+              <div className="mb-4 flex items-start justify-between gap-4">
+                <h3 className="text-lg font-bold text-white">Edit: {v.title}</h3>
+                <button onClick={() => setEditingId(null)} className="btn-ghost !px-2 !py-1 text-xs">Close</button>
+              </div>
+              <div className="space-y-4">
+                <div>
+                  <label className="mb-1.5 block text-sm font-medium text-slate-300">YouTube Title</label>
+                  <input value={editTitle} onChange={(e) => setEditTitle(e.target.value)} className="input-dark" />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-sm font-medium text-slate-300">Script</label>
+                  <textarea value={editScript} onChange={(e) => setEditScript(e.target.value)} rows={8} className="input-dark" />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-sm font-medium text-slate-300">Description</label>
+                  <textarea value={editDesc} onChange={(e) => setEditDesc(e.target.value)} rows={4} className="input-dark" />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-sm font-medium text-slate-300">Tags (comma separated)</label>
+                  <input value={editTags} onChange={(e) => setEditTags(e.target.value)} className="input-dark" />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-sm font-medium text-slate-300">Notes</label>
+                  <textarea value={notesDraft || (v.notes ?? '')} onChange={(e) => setNotesDraft(e.target.value)} rows={2} className="input-dark" placeholder="Personal notes about this video..." />
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button onClick={() => setEditingId(null)} className="btn-ghost">Cancel</button>
+                  <button
+                    onClick={() => {
+                      updateVideoScript(editingId, {
+                        youtubeTitle: editTitle.trim() || v.title,
+                        script: editScript.trim() || v.script,
+                        description: editDesc.trim(),
+                        tags: editTags.split(',').map((t) => t.trim()).filter(Boolean),
+                      });
+                      updateVideoNotes(editingId, notesDraft.trim() || (v.notes ?? ''));
+                      setVideos(loadVideos());
+                      setEditingId(null);
+                      setNotesDraft('');
+                      setMessage('Video updated.');
+                    }}
+                    className="btn-primary"
+                  >
+                    Save changes
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

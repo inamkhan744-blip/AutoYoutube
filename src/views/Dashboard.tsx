@@ -33,6 +33,17 @@ export function Dashboard() {
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .slice(0, 5);
 
+  // Analytics breakdowns
+  const statusCounts = (['Queued', 'Pending', 'Rendering', 'Rendered', 'Uploaded', 'Failed'] as const).map((s) => ({
+    label: s,
+    count: videos.filter((v) => v.status === s).length,
+  }));
+  const nicheMap = new Map<string, number>();
+  videos.forEach((v) => nicheMap.set(v.niche || 'Unknown', (nicheMap.get(v.niche || 'Unknown') ?? 0) + 1));
+  const nicheCounts = [...nicheMap.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
+  const maxStatus = Math.max(1, ...statusCounts.map((s) => s.count));
+  const maxNiche = Math.max(1, ...nicheCounts.map((n) => n[1]));
+
   return (
     <div className="animate-fadeIn space-y-6">
       <div>
@@ -95,6 +106,42 @@ export function Dashboard() {
             ))}
           </ul>
         )}
+      </div>
+
+      {/* Analytics charts */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="card p-5">
+          <h2 className="mb-4 text-sm font-semibold text-white">Status breakdown</h2>
+          <div className="space-y-2">
+            {statusCounts.map((s) => (
+              <div key={s.label} className="flex items-center gap-3">
+                <span className="w-20 text-xs text-slate-400">{s.label}</span>
+                <div className="h-2 flex-1 overflow-hidden rounded-full bg-surface-3">
+                  <div className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-400" style={{ width: `${(s.count / maxStatus) * 100}%` }} />
+                </div>
+                <span className="w-6 text-right text-xs font-semibold text-white">{s.count}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="card p-5">
+          <h2 className="mb-4 text-sm font-semibold text-white">Top niches</h2>
+          {nicheCounts.length === 0 ? (
+            <p className="text-xs text-slate-500">No videos yet.</p>
+          ) : (
+            <div className="space-y-2">
+              {nicheCounts.map(([label, count]) => (
+                <div key={label} className="flex items-center gap-3">
+                  <span className="w-28 truncate text-xs text-slate-400">{label}</span>
+                  <div className="h-2 flex-1 overflow-hidden rounded-full bg-surface-3">
+                    <div className="h-full rounded-full bg-gradient-to-r from-sky-400 to-emerald-400" style={{ width: `${(count / maxNiche) * 100}%` }} />
+                  </div>
+                  <span className="w-6 text-right text-xs font-semibold text-white">{count}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Quick info */}

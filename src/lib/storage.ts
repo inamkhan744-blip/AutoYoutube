@@ -27,6 +27,10 @@ export interface AppSettings {
   musicEnabled: boolean;
   musicUrl: string;
   musicVolume: number;
+  // Subtitle styling for rendered video
+  subtitleFontSize: number;
+  subtitleColor: string;
+  subtitlePosition: 'bottom' | 'top' | 'center';
 }
 
 export type VideoStatus = 'Queued' | 'Pending' | 'Rendering' | 'Rendered' | 'Uploaded' | 'Failed';
@@ -47,6 +51,8 @@ export interface StoredVideo {
   thumbnailUrl: string;
   aspectRatio: '16:9' | '9:16';
   script: string;
+  favorite?: boolean;
+  notes?: string;
   clips: Clip[];
   // GitHub Actions render tracking
   renderRunId?: number;
@@ -97,6 +103,9 @@ const defaultSettings: AppSettings = {
   musicEnabled: false,
   musicUrl: '',
   musicVolume: 0.15,
+  subtitleFontSize: 24,
+  subtitleColor: '#ffffff',
+  subtitlePosition: 'bottom',
 };
 
 // Gemini sometimes returns the script as a JSON string that wraps the real
@@ -158,6 +167,8 @@ export function loadVideos(): StoredVideo[] {
       thumbnailUrl: v.thumbnailUrl ?? '',
       aspectRatio: (v.aspectRatio === '9:16' ? '9:16' : '16:9'),
       script: cleanScript(v.script),
+      favorite: v.favorite === true,
+      notes: typeof v.notes === 'string' ? v.notes : '',
       clips: Array.isArray(v.clips) ? v.clips : [],
       renderRunId: typeof v.renderRunId === 'number' ? v.renderRunId : undefined,
       renderRunUrl: typeof v.renderRunUrl === 'string' ? v.renderRunUrl : undefined,
@@ -194,6 +205,31 @@ export function updateVideoClips(id: string, clips: Clip[]): void {
 export function updateVideoThumbnail(id: string, thumbnailUrl: string): void {
   const videos = loadVideos().map((v) => (v.id === id ? { ...v, thumbnailUrl } : v));
   saveVideos(videos);
+}
+
+export function updateVideoScript(id: string, patch: Partial<Pick<StoredVideo, 'script' | 'youtubeTitle' | 'description' | 'tags'>>): void {
+  const videos = loadVideos().map((v) => (v.id === id ? { ...v, ...patch } : v));
+  saveVideos(videos);
+}
+
+export function toggleVideoFavorite(id: string): void {
+  const videos = loadVideos().map((v) => (v.id === id ? { ...v, favorite: !v.favorite } : v));
+  saveVideos(videos);
+}
+
+export function updateVideoNotes(id: string, notes: string): void {
+  const videos = loadVideos().map((v) => (v.id === id ? { ...v, notes } : v));
+  saveVideos(videos);
+}
+
+export function duplicateVideo(id: string): StoredVideo | null {
+  const videos = loadVideos();
+  const v = videos.find((x) => x.id === id);
+  if (!v) return null;
+  const copy: StoredVideo = { ...v, id: `v_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, createdAt: new Date().toISOString(), status: 'Pending', renderRunId: undefined, renderRunUrl: undefined, renderStatus: undefined, renderConclusion: undefined, renderStartedAt: undefined, renderUpdatedAt: undefined, title: v.title + ' (copy)' };
+  videos.unshift(copy);
+  saveVideos(videos);
+  return copy;
 }
 
 // Lightweight usage meter (free-tier awareness)

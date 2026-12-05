@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import { generateScriptVideo } from '@/lib/generate';
 import type { GenerationResult } from '@/lib/generate';
-import { loadSettings, addVideo, saveSettings, EDGE_TTS_VOICES, updateVideoClips, trackUsage } from '@/lib/storage';
+import { loadSettings, addVideo, saveSettings, EDGE_TTS_VOICES, updateVideoClips, updateVideoScript, trackUsage } from '@/lib/storage';
 
 type Phase = 'idle' | 'script' | 'footage' | 'done' | 'error';
 
@@ -88,6 +88,10 @@ export function CreateVideo() {
   const [voicePreviewing, setVoicePreviewing] = useState(false);
   const [savedVideoId, setSavedVideoId] = useState<string | null>(null);
   const [applyMsg, setApplyMsg] = useState('');
+  const [editScript, setEditScript] = useState('');
+  const [editTitle, setEditTitle] = useState('');
+  const [editDesc, setEditDesc] = useState('');
+  const [editTags, setEditTags] = useState('');
 
   useEffect(() => {
     if (result) setOrderedClips(result.clips);
@@ -140,6 +144,10 @@ export function CreateVideo() {
         onStage: (stage) => setPhase(stage),
       });
       setResult(res);
+      setEditScript(res.script);
+      setEditTitle(res.youtubeTitle);
+      setEditDesc(res.description);
+      setEditTags(res.tags.join(', '));
       setPhase('done');
 
       const words = res.script.trim().split(/\s+/).length;
@@ -438,8 +446,13 @@ export function CreateVideo() {
                     {copied ? 'Copied' : 'Copy'}
                   </button>
                 </div>
-                <div className="max-h-64 overflow-y-auto rounded-xl border border-surface-border bg-surface-2 p-4">
-                  <p className="whitespace-pre-line text-sm leading-relaxed text-slate-300">{result.script}</p>
+                <div className="rounded-xl border border-surface-border bg-surface-2 p-3">
+                  <textarea
+                    value={editScript}
+                    onChange={(e) => setEditScript(e.target.value)}
+                    rows={8}
+                    className="w-full resize-y bg-transparent text-sm leading-relaxed text-slate-200 focus:outline-none"
+                  />
                 </div>
                 <p className="mt-1.5 text-[11px] text-slate-500">
                   {result.script.trim().split(/\s+/).length} words · {formatDate(new Date().toISOString())}
@@ -454,32 +467,17 @@ export function CreateVideo() {
                 <div className="space-y-3 rounded-xl border border-surface-border bg-surface-2 p-4">
                   <div>
                     <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Title</p>
-                    <p className="mt-0.5 text-sm font-medium text-white">{result.youtubeTitle}</p>
+                    <input value={editTitle} onChange={(e) => setEditTitle(e.target.value)} className="input-dark mt-1 !py-1.5 !text-sm" />
                   </div>
                   <div>
                     <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Description</p>
-                    <p className="mt-0.5 max-h-32 overflow-y-auto whitespace-pre-line text-xs leading-relaxed text-slate-300">
-                      {result.description || 'No description generated.'}
-                    </p>
+                    <textarea value={editDesc} onChange={(e) => setEditDesc(e.target.value)} rows={3} className="input-dark mt-1 !text-xs" />
                   </div>
                   <div>
                     <p className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                       <Tag className="h-3 w-3" /> Tags
                     </p>
-                    <div className="mt-1.5 flex flex-wrap gap-1.5">
-                      {result.tags.length === 0 ? (
-                        <span className="text-xs text-slate-500">No tags generated.</span>
-                      ) : (
-                        result.tags.map((tag) => (
-                          <span
-                            key={tag}
-                            className="rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-300"
-                          >
-                            {tag}
-                          </span>
-                        ))
-                      )}
-                    </div>
+                    <input value={editTags} onChange={(e) => setEditTags(e.target.value)} placeholder="tag1, tag2" className="input-dark mt-1.5 !py-1.5 !text-xs" />
                   </div>
                 </div>
               </div>
@@ -568,6 +566,32 @@ export function CreateVideo() {
                 )}
                 <p className="mt-2 text-[11px] text-slate-600">Keywords used: {result.keywords.join(', ')}</p>
                 <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!savedVideoId) return;
+                      updateVideoScript(savedVideoId, {
+                        youtubeTitle: editTitle.trim() || result?.youtubeTitle,
+                        script: editScript.trim() || result?.script,
+                        description: editDesc.trim(),
+                        tags: editTags.split(',').map((t) => t.trim()).filter(Boolean),
+                      });
+                      setApplyMsg('Metadata saved.');
+                      window.setTimeout(() => setApplyMsg(''), 2000);
+                    }}
+                    disabled={!savedVideoId}
+                    className="btn-ghost !py-1.5 !px-3 text-xs"
+                  >
+                    <Check className="h-3.5 w-3.5" /> Save edits
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void startGeneration()}
+                    disabled={running || !title.trim()}
+                    className="btn-ghost !py-1.5 !px-3 text-xs"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" /> Regenerate
+                  </button>
                   <button
                     type="button"
                     onClick={() => {

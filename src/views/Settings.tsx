@@ -394,6 +394,37 @@ export function Settings() {
         </div>
       </section>
 
+      {/* Subtitle styling */}
+      <section className="card p-6">
+        <div className="mb-5 flex items-center gap-3">
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-500/20 bg-emerald-500/10">
+            <Cpu className="h-[18px] w-[18px] text-emerald-400" />
+          </span>
+          <div>
+            <h2 className="text-sm font-semibold text-white">Subtitle Styling</h2>
+            <p className="text-xs text-slate-500">Burnt-in Urdu subtitle appearance in rendered video.</p>
+          </div>
+        </div>
+        <div className="space-y-4">
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-slate-300">Font size ({settings.subtitleFontSize}px)</label>
+            <input type="range" min={16} max={48} step={2} value={settings.subtitleFontSize} onChange={(e) => set('subtitleFontSize', Number(e.target.value))} className="w-full" />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-slate-300">Subtitle color</label>
+            <input type="color" value={settings.subtitleColor} onChange={(e) => set('subtitleColor', e.target.value)} className="h-10 w-20 cursor-pointer rounded-lg border border-surface-border bg-transparent" />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-slate-300">Position</label>
+            <select value={settings.subtitlePosition} onChange={(e) => set('subtitlePosition', e.target.value as 'bottom' | 'top' | 'center')} className="input-dark appearance-none">
+              <option value="bottom">Bottom</option>
+              <option value="top">Top</option>
+              <option value="center">Center</option>
+            </select>
+          </div>
+        </div>
+      </section>
+
       {/* Language */}
       <section className="card p-6">
         <div className="flex items-start justify-between gap-4">
