@@ -59,6 +59,8 @@ jobs:
           # Drop any whitespace/newlines the copy added before decoding.
           token_b64 = "".join(os.environ.get("YOUTUBE_TOKEN_PICKLE_B64", "").split())
           if token_b64:
+              # Add padding if missing.
+              token_b64 += "=" * ((4 - len(token_b64) % 4) % 4)
               with open("token.pickle", "wb") as handle:
                   handle.write(base64.b64decode(token_b64))
           PY
