@@ -43,6 +43,7 @@ import requests
 from edge_tts import Communicate
 from edge_tts.exceptions import NoAudioReceived
 from moviepy import AudioFileClip, CompositeVideoClip, VideoFileClip, concatenate_videoclips
+from moviepy.video.fx import CrossFadeIn
 
 SCOPES = ["https://www.googleapis.com/auth/youtube.upload"]
 DEFAULT_VOICE = "ur-PK-AsadNeural"
@@ -51,8 +52,14 @@ DEFAULT_OUTPUT = "output/final_video.mp4"
 DEFAULT_BUILD_DIR = "build"
 DEFAULT_CLIENT_SECRETS = "client_secrets.json"
 DEFAULT_TOKEN_FILE = "token.pickle"
-TARGET_SIZE = (1280, 720)
+TARGET_SIZE = (1920, 1080)
 TARGET_FPS = 30
+# Overlap between consecutive clips for a soft cinematic crossfade.
+CROSSFADE_SECONDS = 1.0
+# Slightly slower narration reads better for Urdu storytelling.
+TTS_RATE = "-8%"
+# YouTube plays back around -14 LUFS; normalise so videos sound consistent.
+AUDIO_FILTERS = "highpass=f=80,loudnorm=I=-14:TP=-1.5:LRA=11"
 # edge-tts occasionally returns no audio (rate limit / overloaded voice).
 TTS_MAX_ATTEMPTS = 3
 TTS_RETRY_DELAY_SECONDS = 5
@@ -168,7 +175,7 @@ def synthesize_audio(script: str, voice: str, out_path: Path) -> tuple[Path, Pat
     async def _stream_once() -> list[tuple[str, float, float]]:
         """One TTS attempt: stream audio to disk and collect word timings."""
         collected: list[tuple[str, float, float]] = []
-        communicate = Communicate(script, voice, boundary="WordBoundary")
+        communicate = Communicate(script, voice, rate=TTS_RATE, boundary="WordBoundary")
         with out_path.open("wb") as handle:
             async for chunk in communicate.stream():
                 if chunk["type"] == "audio":
@@ -296,8 +303,25 @@ def _fit_to_frame(clip: VideoFileClip) -> VideoFileClip:
     )
 
 
+def _crossfade(clips: list[VideoFileClip]) -> VideoFileClip:
+    """Play the clips back to back with a soft crossfade at every cut."""
+    if len(clips) == 1:
+        return clips[0]
+
+    total = sum(float(clip.duration or 0) for clip in clips) - CROSSFADE_SECONDS * (len(clips) - 1)
+    timeline = 0.0
+    placed = []
+    for index, clip in enumerate(clips):
+        if index > 0:
+            clip = clip.with_effects([CrossFadeIn(CROSSFADE_SECONDS)])
+        placed.append(clip.with_start(timeline).with_position("center"))
+        timeline += float(clip.duration or 0) - CROSSFADE_SECONDS
+
+    return CompositeVideoClip(placed, size=TARGET_SIZE).with_duration(total)
+
+
 def _ken_burns(clip: VideoFileClip, index: int) -> VideoFileClip:
-    """Add a slow alternating zoom, rendered inside a fixed 1280x720 canvas."""
+    """Add a slow alternating zoom, rendered inside a fixed 1920x1080 canvas."""
     duration = float(clip.duration or 0)
     if duration <= 0:
         return clip
@@ -336,7 +360,7 @@ def build_video(clip_paths: list[Path], audio_path: Path, out_path: Path) -> Pat
         if not sources:
             raise RuntimeError("None of the downloaded clips could be decoded.")
 
-        sequence = concatenate_videoclips(sources, method="compose")
+        sequence = _crossfade(sources)
         if not sequence.duration or sequence.duration <= 0:
             raise RuntimeError("The stitched video has no duration.")
 
@@ -353,6 +377,8 @@ def build_video(clip_paths: list[Path], audio_path: Path, out_path: Path) -> Pat
             fps=TARGET_FPS,
             codec="libx264",
             audio_codec="aac",
+            audio_bitrate="192k",
+            audio_fps=48000,
             preset="medium",
             threads=4,
             logger=None,
@@ -414,8 +440,8 @@ def burn_subtitles(video_path: Path, srt_path: Path, font_path: Path | None, out
     fonts_dir = font_path.parent if font_path else work_dir
     font_name = SUBTITLE_FONT_NAME if font_path else "Sans"
     style = (
-        f"FontName={font_name},FontSize=24,PrimaryColour=&H00FFFFFF,"
-        "OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=0,Alignment=2,MarginV=32"
+        f"FontName={font_name},FontSize=36,PrimaryColour=&H00FFFFFF,"
+        "OutlineColour=&H00000000,BorderStyle=1,Outline=3,Shadow=0,Alignment=2,MarginV=48"
     )
     filter_spec = f"subtitles={srt_path.name}:fontsdir={fonts_dir.name}:force_style='{style}'"
     command = [
@@ -452,6 +478,36 @@ def burn_subtitles(video_path: Path, srt_path: Path, font_path: Path | None, out
         return video_path
 
     log("Burned Urdu subtitles")
+    return out_path
+
+
+def normalize_loudness(audio_path: Path, out_path: Path) -> Path:
+    """Bring the narration to a consistent, YouTube-friendly loudness."""
+    command = [
+        _ffmpeg_binary(),
+        "-y",
+        "-i",
+        str(audio_path),
+        "-af",
+        AUDIO_FILTERS,
+        "-ar",
+        "48000",
+        "-b:a",
+        "192k",
+        str(out_path),
+    ]
+    try:
+        completed = subprocess.run(command, capture_output=True, text=True)
+    except OSError as exc:
+        log(f"WARNING: ffmpeg not available for audio normalisation ({exc}); using raw narration")
+        return audio_path
+
+    if completed.returncode != 0 or not out_path.exists() or out_path.stat().st_size == 0:
+        detail = (completed.stderr or "").strip().splitlines()[-1:] or ["unknown ffmpeg error"]
+        log(f"WARNING: audio normalisation failed ({detail[0]}); using raw narration")
+        return audio_path
+
+    log("Normalised narration loudness (-14 LUFS, 48 kHz, 192 kbps)")
     return out_path
 
 
@@ -584,6 +640,7 @@ def main(argv: list[str] | None = None) -> int:
     voice = str(payload.get("voiceId") or DEFAULT_VOICE)
 
     audio_path, srt_path = synthesize_audio(script, voice, build_dir / "narration.mp3")
+    audio_path = normalize_loudness(audio_path, build_dir / "narration_norm.mp3")
     clip_paths = download_videos([str(url) for url in payload["videoUrls"]], build_dir / "clips")
     thumbnail_path = download_thumbnail(str(payload.get("thumbnailUrl") or ""), build_dir)
 
