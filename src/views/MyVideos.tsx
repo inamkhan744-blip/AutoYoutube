@@ -340,7 +340,11 @@ export function MyVideos() {
       });
 
       if (runId) {
-        // Start polling.
+        // Start polling (never leave a previous interval running for this video).
+        if (pollTimers.current[video.id]) {
+          window.clearInterval(pollTimers.current[video.id]);
+          delete pollTimers.current[video.id];
+        }
         pollTimers.current[video.id] = window.setInterval(() => {
           void pollRun(video.id, runId);
         }, 15000);
@@ -360,6 +364,7 @@ export function MyVideos() {
     const videos = loadVideos();
     videos.forEach((v) => {
       if (v.renderRunId && (v.renderStatus === 'queued' || v.renderStatus === 'in_progress')) {
+        if (pollTimers.current[v.id]) window.clearInterval(pollTimers.current[v.id]);
         pollTimers.current[v.id] = window.setInterval(() => {
           void pollRun(v.id, v.renderRunId!);
         }, 15000);
@@ -439,7 +444,12 @@ export function MyVideos() {
     URL.revokeObjectURL(url);
   };
 
-  const buildThumb = async (video: StoredVideo, template: ThumbTemplate, hook?: string) => {
+  const buildThumb = async (
+    video: StoredVideo,
+    template: ThumbTemplate,
+    hook?: string,
+    persist = true,
+  ) => {
     setThumbBusy(true);
     const text = (hook ?? thumbText).trim() || video.thumbText || video.youtubeTitle || video.title;
     try {
@@ -454,11 +464,15 @@ export function MyVideos() {
         }),
       });
       setThumbPreview(dataUrl);
-      try {
-        updateVideoThumbnail(video.id, dataUrl);
-        setVideos(loadVideos());
-      } catch {
-        setMessage('Thumbnail built, but browser storage is full - use Download JPG instead.');
+      // Editing a template only previews it; the saved thumbnail is replaced
+      // when the user presses Save, so opening the editor never overwrites it.
+      if (persist) {
+        try {
+          updateVideoThumbnail(video.id, dataUrl);
+          setVideos(loadVideos());
+        } catch {
+          setMessage('Thumbnail built, but browser storage is full - use Download JPG instead.');
+        }
       }
     } catch {
       setMessage('Could not build the thumbnail in this browser.');
@@ -473,7 +487,7 @@ export function MyVideos() {
     setThumbTemplate('banner');
     setThumbText(hook);
     setThumbPreview(video.thumbnailUrl?.startsWith('data:') ? video.thumbnailUrl : '');
-    void buildThumb(video, 'banner', hook);
+    void buildThumb(video, 'banner', hook, false);
   };
 
   const fillMissingThumbnails = async () => {
@@ -893,7 +907,7 @@ export function MyVideos() {
                     disabled={thumbBusy}
                     onClick={() => {
                       setThumbTemplate(t.id);
-                      void buildThumb(v, t.id, thumbText);
+                      void buildThumb(v, t.id, thumbText, false);
                     }}
                     className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-all ${
                       thumbTemplate === t.id
@@ -934,7 +948,7 @@ export function MyVideos() {
                 <button
                   type="button"
                   disabled={thumbBusy}
-                  onClick={() => void buildThumb(v, thumbTemplate, thumbText)}
+                  onClick={() => void buildThumb(v, thumbTemplate, thumbText, false)}
                   className="btn-ghost !py-1.5 !px-3 text-xs disabled:opacity-40"
                 >
                   {thumbBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />}

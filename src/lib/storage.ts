@@ -316,6 +316,13 @@ export function loadVideos(): StoredVideo[] {
     // Older saved videos predate the SEO metadata / voice fields.
     return parsed.map((v: Partial<StoredVideo>) => ({
       ...v,
+      // Older or hand-edited records may miss required fields; the UI slices
+      // ids, dates and statuses, so fill them in instead of crashing.
+      id: typeof v.id === 'string' && v.id ? v.id : `v_${Math.random().toString(36).slice(2, 10)}`,
+      title: typeof v.title === 'string' && v.title ? v.title : 'Untitled video',
+      createdAt: typeof v.createdAt === 'string' && v.createdAt ? v.createdAt : new Date().toISOString(),
+      duration: typeof v.duration === 'string' ? v.duration : '',
+      niche: typeof v.niche === 'string' ? v.niche : '',
       status: VIDEO_STATUSES.includes(v.status as VideoStatus) ? (v.status as VideoStatus) : 'Pending',
       youtubeTitle: v.youtubeTitle ?? '',
       description: v.description ?? '',
@@ -422,9 +429,13 @@ export function loadUsage(): UsageCounts {
   } catch { return { gemini: 0, pixabay: 0, renders: 0 }; }
 }
 export function trackUsage(kind: keyof UsageCounts, n = 1): void {
-  const u = loadUsage();
-  u[kind] = (u[kind] || 0) + n;
-  localStorage.setItem(USAGE_KEY, JSON.stringify(u));
+  try {
+    const u = loadUsage();
+    u[kind] = (u[kind] || 0) + n;
+    localStorage.setItem(USAGE_KEY, JSON.stringify(u));
+  } catch {
+    // Usage tracking is cosmetic; never fail a generation because of it.
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -469,7 +480,11 @@ export function loadSchedule(): ScheduledItem[] {
 }
 
 export function saveSchedule(items: ScheduledItem[]): void {
-  localStorage.setItem(SCHEDULE_KEY, JSON.stringify(items));
+  try {
+    localStorage.setItem(SCHEDULE_KEY, JSON.stringify(items));
+  } catch {
+    // Storage can be full; the caller keeps working with in-memory state.
+  }
 }
 
 export function addScheduledItem(item: Omit<ScheduledItem, 'id' | 'createdAt'>): ScheduledItem {
@@ -540,7 +555,11 @@ export interface CreatePrefill {
 }
 
 export function setCreatePrefill(prefill: CreatePrefill): void {
-  localStorage.setItem(PREFILL_KEY, JSON.stringify(prefill));
+  try {
+    localStorage.setItem(PREFILL_KEY, JSON.stringify(prefill));
+  } catch {
+    // Non-fatal: the user can still type the details on the Create page.
+  }
 }
 
 export function takeCreatePrefill(): CreatePrefill | null {

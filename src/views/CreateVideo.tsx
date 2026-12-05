@@ -602,7 +602,7 @@ export function CreateVideo() {
                   />
                 </div>
                 <p className="mt-1.5 text-[11px] text-slate-500">
-                  {result.script.trim().split(/\s+/).length} words · {formatDate(new Date().toISOString())}
+                  {editScript.trim() ? editScript.trim().split(/\s+/).length : 0} words · {formatDate(new Date().toISOString())}
                 </p>
               </div>
 

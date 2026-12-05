@@ -263,9 +263,12 @@ function drawBadge(
   roundRect(ctx, x, y, width, height, 16);
   ctx.stroke();
   ctx.fillStyle = '#ffffff';
-  ctx.textAlign = 'left';
+  // Centre the label and set its direction: a niche can be typed in Urdu, and
+  // a leftover RTL direction from the title would otherwise clip it.
+  ctx.direction = /[\u0600-\u06FF]/.test(label) ? 'rtl' : 'ltr';
+  ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(label, x + padding, y + height / 2 + 1);
+  ctx.fillText(label, x + width / 2, y + height / 2 + 1);
 }
 
 export async function buildThumbnail(options: ThumbnailOptions): Promise<string> {

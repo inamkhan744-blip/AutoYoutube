@@ -448,7 +448,11 @@ def _gemini_scene_image(prompt: str, dest: Path, aspect_ratio: str, api_key: str
                     inline = part.get("inlineData") or part.get("inline_data") or {}
                     data = inline.get("data")
                     if data:
-                        dest.write_bytes(base64.b64decode(data))
+                        try:
+                            dest.write_bytes(base64.b64decode(str(data), validate=True))
+                        except (ValueError, TypeError) as exc:
+                            last_error = f"{model}: invalid image data ({exc})"
+                            break
                         return dest
             last_error = f"{model}: response had no image"
             break
@@ -545,12 +549,20 @@ def download_videos(urls: list[str], directory: Path) -> list[Path]:
         if len(suffix) > 5:
             suffix = ".mp4"
         dest = directory / f"clip_{index:02d}{suffix}"
-        try:
-            download_file(str(url), dest, session)
-        except (requests.RequestException, RuntimeError) as exc:
-            log(f"WARNING: skipping {url} ({exc})")
-            continue
-        paths.append(dest)
+        for attempt in range(1, 4):
+            try:
+                download_file(str(url), dest, session)
+                break
+            except (requests.RequestException, RuntimeError) as exc:
+                if attempt == 3:
+                    log(f"WARNING: skipping {url} ({exc})")
+                    dest.unlink(missing_ok=True)
+                    break
+                log(f"WARNING: clip download attempt {attempt}/3 failed ({exc}); retrying")
+                time.sleep(2 * attempt)
+                continue
+        if dest.exists() and dest.stat().st_size > 0:
+            paths.append(dest)
 
     if not paths:
         raise RuntimeError("Could not download any of the provided video URLs.")
@@ -1052,6 +1064,14 @@ def get_authenticated_service(client_secrets: Path, token_file: Path):
                 f"OAuth client file not found: {client_secrets}. "
                 "Download it from Google Cloud Console (YouTube Data API v3)."
             )
+        # In CI there is no browser: run_local_server would block until the job
+        # times out. Fail fast with an actionable message instead.
+        if os.environ.get("GITHUB_ACTIONS") or os.environ.get("CI") or not sys.stdin.isatty():
+            raise RuntimeError(
+                "The cached YouTube token is missing or expired and cannot be renewed "
+                "without a browser. Run the script once locally to create token.pickle, "
+                "then update the YOUTUBE_TOKEN_PICKLE_B64 secret."
+            )
         flow = InstalledAppFlow.from_client_secrets_file(str(client_secrets), SCOPES)
         credentials = flow.run_local_server(port=0, open_browser=False)
         with token_file.open("wb") as handle:
@@ -1076,7 +1096,17 @@ def upload_to_youtube(
 
     title = str(payload.get("title") or "Untitled video")[:100]
     description = str(payload.get("description") or "")[:5000]
-    tags = [str(tag) for tag in payload.get("tags") or []][:500]
+    # YouTube rejects tag lists over 500 characters in total, not just per tag.
+    tags: list[str] = []
+    tag_chars = 0
+    for raw in payload.get("tags") or []:
+        tag = str(raw).strip()
+        if not tag:
+            continue
+        if tag_chars + len(tag) + 1 > 500:
+            break
+        tags.append(tag)
+        tag_chars += len(tag) + 1
 
     body = {
         "snippet": {
@@ -1095,9 +1125,24 @@ def upload_to_youtube(
     request = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
 
     log(f"Uploading {video_path.name} to YouTube as {privacy!r}")
+    from googleapiclient.errors import HttpError
+
     response = None
+    failures = 0
     while response is None:
-        progress, response = request.next_chunk()
+        try:
+            progress, response = request.next_chunk()
+        except HttpError as exc:
+            status = int(getattr(exc.resp, "status", 0) or 0)
+            # Retry only transient problems: a long render must not be lost to
+            # one flaky upload chunk.
+            if status in (429, 500, 502, 503, 504) and failures < 5:
+                failures += 1
+                wait = min(60, 2 ** failures)
+                log(f"WARNING: upload chunk failed ({status}); retrying in {wait}s")
+                time.sleep(wait)
+                continue
+            raise
         if progress:
             log(f"Upload progress: {int(progress.progress() * 100)}%")
 
