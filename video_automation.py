@@ -412,7 +412,7 @@ def build_video(
                         if music_repeats == 1
                         else concatenate_audioclips([music_clip] * music_repeats)
                     )
-                    music_looped = music_looped.subclipped(0, narration_length).with_volume_factor(
+                    music_looped = music_looped.subclipped(0, narration_length).with_volume_scaled(
                         max(0.0, min(1.0, float(music_volume)))
                     )
                     audio_bed = CompositeAudioClip([audio, music_looped])
