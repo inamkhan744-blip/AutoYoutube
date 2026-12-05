@@ -34,6 +34,30 @@ async function ghFetch(token: string, path: string, init: RequestInit = {}): Pro
   });
 }
 
+interface RawRun {
+  id: number;
+  status: string;
+  conclusion?: string | null;
+  html_url: string;
+  created_at: string;
+  updated_at: string;
+  name: string;
+}
+
+interface RawStep {
+  name: string;
+  status: string;
+  conclusion?: string | null;
+}
+
+interface RawJob {
+  id: number;
+  name: string;
+  status: string;
+  conclusion?: string | null;
+  steps?: RawStep[];
+}
+
 export interface WorkflowRun {
   id: number;
   status: string; // queued | in_progress | completed
@@ -42,6 +66,31 @@ export interface WorkflowRun {
   created_at: string;
   updated_at: string;
   name: string;
+}
+
+interface FileShaResponse {
+  sha?: unknown;
+}
+
+async function readFileSha(
+  token: string,
+  owner: string,
+  repo: string,
+  branch: string,
+  path: string,
+): Promise<string | undefined> {
+  try {
+    const res = await ghFetch(
+      token,
+      `/repos/${owner}/${repo}/contents/${encodeURIComponent(path).replace(/%2F/g, '/')}?ref=${encodeURIComponent(branch)}`,
+      { method: 'GET' },
+    );
+    if (res.status === 404) return undefined;
+    const json = (await res.json().catch(() => null)) as FileShaResponse | null;
+    return json && typeof json.sha === 'string' ? json.sha : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export async function commitFile(
@@ -53,44 +102,34 @@ export async function commitFile(
   content: string,
   message: string,
 ): Promise<{ sha: string }> {
-  // Look up existing sha (if file exists) so we can update it.
-  // GET the current file details first; a 404 means the file does not exist yet.
-  let sha: string | undefined;
-  try {
-    const res = await ghFetch(token, `/repos/${owner}/${repo}/contents/${encodeURIComponent(path).replace(/%2F/g, '/')}?ref=${encodeURIComponent(branch)}`, {
-      method: 'GET',
+  const apiPath = `/repos/${owner}/${repo}/contents/${encodeURIComponent(path).replace(/%2F/g, '/')}`;
+
+  // Two attempts: a 409 means the file changed between our sha lookup and the
+  // write (e.g. a second tab committed first), so refresh the sha and retry.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const sha = await readFileSha(token, owner, repo, branch, path);
+    const body: Record<string, unknown> = {
+      message,
+      content: b64EncodeUtf8(content),
+      branch,
+    };
+    if (sha) body.sha = sha;
+
+    const res = await ghFetch(token, apiPath, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
     });
-    if (res.status !== 404) {
-      let json: any = null;
-      try {
-        json = await res.json();
-      } catch {
-        json = null;
-      }
-      if (json && typeof json.sha === 'string') sha = json.sha;
+    if (res.ok) {
+      const json = await res.json().catch(() => null);
+      const newSha = json?.content?.sha;
+      return { sha: typeof newSha === 'string' ? newSha : sha ?? '' };
     }
-  } catch {
-    // ignore; treat as new file
-  }
-
-  const body: Record<string, unknown> = {
-    message,
-    content: b64EncodeUtf8(content),
-    branch,
-  };
-  if (sha) body.sha = sha;
-
-  const res = await ghFetch(token, `/repos/${owner}/${repo}/contents/${encodeURIComponent(path).replace(/%2F/g, '/')}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) {
+    if (res.status === 409 && attempt === 0) continue;
     const text = await res.text().catch(() => '');
     throw new Error(`GitHub commit failed (${res.status}): ${text.slice(0, 200)}`);
   }
-  const json = await res.json();
-  return { sha: json?.content?.sha ?? sha ?? '' };
+  throw new Error('GitHub commit failed: the file kept changing, please try again.');
 }
 
 export async function triggerWorkflow(
@@ -99,11 +138,12 @@ export async function triggerWorkflow(
   repo: string,
   workflow: string,
   branch: string,
+  inputs?: Record<string, string>,
 ): Promise<void> {
   const res = await ghFetch(token, `/repos/${owner}/${repo}/actions/workflows/${encodeURIComponent(workflow)}/dispatches`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ref: branch }),
+    body: JSON.stringify(inputs ? { ref: branch, inputs } : { ref: branch }),
   });
   if (res.status !== 204) {
     const text = await res.text().catch(() => '');
@@ -129,7 +169,7 @@ export async function listRecentRuns(
   }
   const json = await res.json();
   const runs: WorkflowRun[] = Array.isArray(json?.workflow_runs)
-    ? json.workflow_runs.map((r: any) => ({
+    ? (json.workflow_runs as RawRun[]).map((r) => ({
         id: r.id,
         status: r.status,
         conclusion: r.conclusion ?? null,
@@ -211,14 +251,14 @@ export async function getRunJobs(
     throw new Error(`Get run jobs failed (${res.status}): ${text.slice(0, 200)}`);
   }
   const json = await res.json();
-  const jobs = Array.isArray(json?.jobs) ? json.jobs : [];
-  return jobs.map((j: any) => ({
+  const jobs: RawJob[] = Array.isArray(json?.jobs) ? json.jobs : [];
+  return jobs.map((j) => ({
     id: j.id,
     name: j.name,
     status: j.status,
     conclusion: j.conclusion ?? null,
     steps: Array.isArray(j.steps)
-      ? j.steps.map((s: any) => ({
+      ? j.steps.map((s) => ({
           name: s.name,
           status: s.status,
           conclusion: s.conclusion ?? null,

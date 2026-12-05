@@ -9,8 +9,11 @@ const statusStyles: Record<VideoStatus, { dot: string; text: string; bg: string;
   Failed: { dot: 'bg-rose-400', text: 'text-rose-200', bg: 'bg-rose-400/10', ring: 'ring-rose-400/25' },
 };
 
+const fallbackStatus = { dot: 'bg-slate-400', text: 'text-slate-200', bg: 'bg-slate-400/10', ring: 'ring-slate-400/25' };
+
 export function StatusBadge({ status }: { status: VideoStatus }) {
-  const s = statusStyles[status];
+  const s = statusStyles[status] ?? fallbackStatus;
+  const label = statusStyles[status] ? status : 'Pending';
   return (
     <span
       className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ring-1 ${s.bg} ${s.text} ${s.ring}`}
@@ -20,7 +23,7 @@ export function StatusBadge({ status }: { status: VideoStatus }) {
           status === 'Rendering' ? 'shadow-[0_0_8px_currentColor]' : ''
         }`}
       />
-      {status}
+      {label}
     </span>
   );
 }

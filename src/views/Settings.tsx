@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { Clock, Check, Zap, AlertTriangle, Cpu, RefreshCw, Loader2, Cloud, Link2, Mic, Palette, Sparkles } from 'lucide-react';
+import { Check, AlertTriangle, Cpu, RefreshCw, Loader2, Cloud, Link2, Mic, Palette, Sparkles } from 'lucide-react';
 import { parseRepo, getRepoInfo } from '@/lib/github';
 import { Toggle } from '@/components/ui';
 import { loadSettings, saveSettings, GEMINI_MODELS, EDGE_TTS_VOICES, loadUsage } from '@/lib/storage';
@@ -121,7 +121,12 @@ export function Settings() {
   };
 
   const handleSave = () => {
-    saveSettings(settings);
+    if (!saveSettings(settings)) {
+      alert('Browser storage is full, so these settings could not be saved. Clear some space and try again.');
+      return;
+    }
+    // Let the sidebar pick up a language change without a page reload.
+    window.dispatchEvent(new Event('autotube:settings'));
     setSaved(true);
     window.setTimeout(() => setSaved(false), 2000);
   };
@@ -137,8 +142,9 @@ export function Settings() {
       <div className="flex items-start gap-3 rounded-xl border border-amber-400/20 bg-amber-400/5 p-4">
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
         <p className="text-xs leading-relaxed text-amber-200/80">
-          Your keys are stored in this browser only (localStorage) and sent directly to Gemini and Pixabay when you
-          generate a video. For personal use this is fine — just avoid saving them on shared computers.
+          Your keys are stored in this browser only (localStorage) and sent directly to Gemini, Pixabay, Pexels and the
+          GitHub API when you generate or render a video. For personal use this is fine — just avoid saving them on shared
+          computers.
         </p>
       </div>
 
@@ -226,64 +232,6 @@ export function Settings() {
               Edge-TTS voice used to narrate the video when it is rendered in the cloud.
             </p>
           </div>
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-            <Field
-              label="YouTube API Client ID"
-              value={settings.youtubeClientId}
-              onChange={(v) => set('youtubeClientId', v)}
-              placeholder="xxxxxxxx.apps.googleusercontent.com"
-            />
-            <Field
-              label="YouTube API Client Secret"
-              value={settings.youtubeClientSecret}
-              onChange={(v) => set('youtubeClientSecret', v)}
-              placeholder="Your OAuth client secret"
-              type="password"
-            />
-          </div>
-        </div>
-      </section>
-
-      {/* Automation */}
-      <section className="card divide-y divide-surface-border">
-        <div className="flex items-start justify-between gap-4 p-6">
-          <div className="flex gap-3">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-emerald-500/20 bg-emerald-500/10">
-              <Zap className="h-[18px] w-[18px] text-emerald-400" />
-            </span>
-            <div>
-              <h2 className="text-sm font-semibold text-white">Auto-Upload</h2>
-              <p className="mt-0.5 text-xs text-slate-500">Automatically upload finished videos to YouTube.</p>
-            </div>
-          </div>
-          <Toggle enabled={settings.autoUpload} onChange={(v) => set('autoUpload', v)} label="Auto-Upload" />
-        </div>
-
-        <div className="flex items-start justify-between gap-4 p-6">
-          <div className="flex gap-3">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-emerald-500/20 bg-emerald-500/10">
-              <Clock className="h-[18px] w-[18px] text-emerald-400" />
-            </span>
-            <div>
-              <h2 className="text-sm font-semibold text-white">Daily Schedule</h2>
-              <p className="mt-0.5 text-xs text-slate-500">Generate and upload one video every day at a set time.</p>
-            </div>
-          </div>
-          <Toggle enabled={settings.scheduleEnabled} onChange={(v) => set('scheduleEnabled', v)} label="Daily Schedule" />
-        </div>
-
-        <div
-          className={`grid grid-cols-1 items-center gap-4 p-6 transition-all duration-300 sm:grid-cols-2 ${
-            settings.scheduleEnabled ? 'opacity-100' : 'pointer-events-none opacity-40'
-          }`}
-        >
-          <p className="text-sm text-slate-300">Daily upload time</p>
-          <input
-            type="time"
-            value={settings.scheduleTime}
-            onChange={(e) => set('scheduleTime', e.target.value)}
-            className="input-dark sm:justify-self-end sm:w-40"
-          />
         </div>
       </section>
 
@@ -330,6 +278,24 @@ export function Settings() {
               onChange={(v) => set('githubWorkflow', v)}
               placeholder="run_automation.yml"
             />
+          </div>
+          <div>
+            <label htmlFor="upload-privacy" className="mb-1.5 block text-sm font-medium text-slate-300">
+              YouTube upload privacy
+            </label>
+            <select
+              id="upload-privacy"
+              value={settings.privacy}
+              onChange={(e) => set('privacy', e.target.value as AppSettings['privacy'])}
+              className="input-dark appearance-none"
+            >
+              <option value="public">Public — everyone can watch</option>
+              <option value="unlisted">Unlisted — only people with the link</option>
+              <option value="private">Private — only you</option>
+            </select>
+            <p className="mt-1.5 text-xs text-slate-500">
+              The cloud renderer uses this when it uploads the finished video. Leave it Public to publish automatically.
+            </p>
           </div>
           <div className="flex items-center gap-3">
             <button
@@ -386,7 +352,7 @@ export function Settings() {
           </span>
           <div>
             <h2 className="text-sm font-semibold text-white">Background Music (free)</h2>
-            <p className="text-xs text-slate-500">Mixed into the rendered video with voice ducking.</p>
+            <p className="text-xs text-slate-500">Mixed into the rendered video at low volume under the narration.</p>
           </div>
         </div>
         <div className="space-y-4">

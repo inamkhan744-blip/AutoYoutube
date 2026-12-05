@@ -1,10 +1,16 @@
 name: Run Video Automation
 
+# Manual only: the app dispatches this workflow with a payload for each render.
+# A cron trigger used to re-render the committed input.json every day, which
+# uploaded the same video again daily; remove it unless you really want that.
 on:
-  schedule:
-    # Daily at 06:00 UTC.
-    - cron: "0 6 * * *"
   workflow_dispatch:
+    inputs:
+      payload:
+        description: "Path to the render payload JSON"
+        required: false
+        default: "input.json"
+        type: string
 
 permissions:
   contents: read
@@ -73,11 +79,11 @@ jobs:
       # skipped and the stock clips are used instead.
       - name: Render and upload video
         env:
-          INPUT_FILE: input.json
+          INPUT_FILE: ${{ inputs.payload || 'input.json' }}
           OUTPUT_FILE: output/final_video.mp4
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           POLLINATIONS_TOKEN: ${{ secrets.POLLINATIONS_TOKEN }}
-        run: python video_automation.py --input "$INPUT_FILE" --output "$OUTPUT_FILE" --privacy private
+        run: python video_automation.py --input "$INPUT_FILE" --output "$OUTPUT_FILE"
 
       - name: Upload rendered video artifact
         if: always()

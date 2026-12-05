@@ -19,6 +19,8 @@ export interface AppSettings {
   autoUpload: boolean;
   scheduleEnabled: boolean;
   scheduleTime: string;
+  // Privacy of the YouTube upload (read by the cloud renderer).
+  privacy: 'public' | 'unlisted' | 'private';
   // GitHub Actions cloud render (free runners)
   githubRepo: string;
   githubToken: string;
@@ -198,6 +200,8 @@ export interface StoredVideo {
   renderProgress?: number; // 0-100
 }
 
+const VIDEO_STATUSES: VideoStatus[] = ['Queued', 'Pending', 'Rendering', 'Rendered', 'Uploaded', 'Failed'];
+
 const SETTINGS_KEY = 'autotube:settings';
 const VIDEOS_KEY = 'autotube:videos';
 
@@ -231,6 +235,7 @@ const defaultSettings: AppSettings = {
   autoUpload: true,
   scheduleEnabled: false,
   scheduleTime: '09:00',
+  privacy: 'public',
   githubRepo: '',
   githubToken: '',
   githubBranch: 'main',
@@ -284,14 +289,22 @@ export function loadSettings(): AppSettings {
     if (!merged.voice || merged.voice === 'en-US-ChristopherNeural') {
       merged.voice = DEFAULT_VOICE;
     }
+    if (merged.privacy !== 'public' && merged.privacy !== 'unlisted' && merged.privacy !== 'private') {
+      merged.privacy = defaultSettings.privacy;
+    }
     return merged;
   } catch {
     return { ...defaultSettings };
   }
 }
 
-export function saveSettings(settings: AppSettings): void {
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+export function saveSettings(settings: AppSettings): boolean {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function loadVideos(): StoredVideo[] {
@@ -303,6 +316,7 @@ export function loadVideos(): StoredVideo[] {
     // Older saved videos predate the SEO metadata / voice fields.
     return parsed.map((v: Partial<StoredVideo>) => ({
       ...v,
+      status: VIDEO_STATUSES.includes(v.status as VideoStatus) ? (v.status as VideoStatus) : 'Pending',
       youtubeTitle: v.youtubeTitle ?? '',
       description: v.description ?? '',
       tags: Array.isArray(v.tags) ? v.tags : [],
@@ -328,14 +342,26 @@ export function loadVideos(): StoredVideo[] {
   }
 }
 
-export function saveVideos(videos: StoredVideo[]): void {
-  localStorage.setItem(VIDEOS_KEY, JSON.stringify(videos));
+// Browser storage has a hard quota (usually ~5 MB). Saving can fail once
+// thumbnails pile up, so callers get a boolean instead of an exception.
+export function saveVideos(videos: StoredVideo[]): boolean {
+  try {
+    localStorage.setItem(VIDEOS_KEY, JSON.stringify(videos));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
-export function addVideo(video: StoredVideo): void {
+export function addVideo(video: StoredVideo): boolean {
   const videos = loadVideos();
   videos.unshift(video);
-  saveVideos(videos);
+  return saveVideos(videos);
+}
+
+/** Replace a stored video in place (used when regenerating one). */
+export function replaceVideo(video: StoredVideo): boolean {
+  return saveVideos(loadVideos().map((v) => (v.id === video.id ? video : v)));
 }
 
 export function updateVideoStatus(id: string, status: VideoStatus): void {
@@ -379,7 +405,7 @@ export function duplicateVideo(id: string): StoredVideo | null {
   const videos = loadVideos();
   const v = videos.find((x) => x.id === id);
   if (!v) return null;
-  const copy: StoredVideo = { ...v, id: `v_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, createdAt: new Date().toISOString(), status: 'Pending', renderRunId: undefined, renderRunUrl: undefined, renderStatus: undefined, renderConclusion: undefined, renderStartedAt: undefined, renderUpdatedAt: undefined, title: v.title + ' (copy)' };
+  const copy: StoredVideo = { ...v, id: `v_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, createdAt: new Date().toISOString(), status: 'Pending', renderRunId: undefined, renderRunUrl: undefined, renderStatus: undefined, renderConclusion: undefined, renderStartedAt: undefined, renderUpdatedAt: undefined, renderProgress: undefined, title: v.title + ' (copy)' };
   videos.unshift(copy);
   saveVideos(videos);
   return copy;

@@ -11,7 +11,8 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { loadSettings } from '@/lib/storage';
+import { useEffect, useState } from 'react';
+import { loadSettings, loadVideos } from '@/lib/storage';
 
 export type ViewId = 'dashboard' | 'create' | 'schedule' | 'videos' | 'settings';
 
@@ -63,11 +64,19 @@ function Brand() {
 }
 
 function SidebarContent({ view, onNavigate }: Pick<SidebarProps, 'view' | 'onNavigate'>) {
-  const lang = loadSettings().language || 'en';
+  const [lang, setLang] = useState<'en' | 'ur'>(() => loadSettings().language || 'en');
+
+  // Settings saves on another page; follow a language change without a reload.
+  useEffect(() => {
+    const sync = () => setLang(loadSettings().language || 'en');
+    window.addEventListener('autotube:settings', sync);
+    return () => window.removeEventListener('autotube:settings', sync);
+  }, []);
+
   const items = navItems(lang);
-  const used = 18;
-  const total = 30;
-  const pct = Math.round((used / total) * 100);
+  // Real count: videos created in the current calendar month in this browser.
+  const month = new Date().toISOString().slice(0, 7);
+  const used = loadVideos().filter((v) => v.createdAt.slice(0, 7) === month).length;
 
   return (
     <div className="flex h-full flex-col">
@@ -116,17 +125,16 @@ function SidebarContent({ view, onNavigate }: Pick<SidebarProps, 'view' | 'onNav
             </span>
             <span className="text-xs font-semibold text-white">
               {used}
-              <span className="text-slate-500"> / {total}</span>
             </span>
           </div>
           <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-surface-3">
             <div
               className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-teal-400 shadow-[0_0_12px_rgba(16,185,129,0.6)]"
-              style={{ width: `${pct}%` }}
+              style={{ width: `${used === 0 ? 0 : Math.min(100, used * 20)}%` }}
             />
           </div>
           <p className="mt-2 text-[11px] text-slate-500">
-            {lang === 'ur' ? 'یکم جنوری 2027 کو ری سیٹ' : 'Resets Jan 1, 2027'}
+            {lang === 'ur' ? 'اس مہینے بنائی گئی ویڈیوز' : 'Created this month'}
           </p>
         </div>
         <p className="mt-4 text-center text-[10px] tracking-wide text-slate-600">

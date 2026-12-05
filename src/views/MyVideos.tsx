@@ -22,8 +22,8 @@ import {
   Image as ImageIcon,
   Wand2,
 } from 'lucide-react';
-import { loadVideos, updateVideoStatus, loadSettings, saveVideos, trackUsage, duplicateVideo, toggleVideoFavorite, updateVideoNotes, updateVideoScript, updateVideoClips, updateVideoThumbnail } from '@/lib/storage';
-import type { StoredVideo, VideoStatus, RenderStatus } from '@/lib/storage';
+import { loadVideos, loadSettings, saveVideos, trackUsage, duplicateVideo, toggleVideoFavorite, updateVideoNotes, updateVideoScript, updateVideoThumbnail } from '@/lib/storage';
+import type { StoredVideo, VideoStatus } from '@/lib/storage';
 import { parseRepo, commitFile, triggerWorkflow, listRecentRuns, getRun, getRunJobs, computeRunProgress, renderStatusToVideoStatus } from '@/lib/github';
 import { StatusBadge } from '@/components/ui';
 import { buildThumbnail, downloadThumbnail, pickBackground, THUMB_TEMPLATES } from '@/lib/thumbnail';
@@ -272,16 +272,21 @@ export function MyVideos() {
         watermarkEnabled: s.watermarkEnabled,
         watermarkText: s.watermarkText,
         aiScenes: s.aiScenesEnabled,
+        privacy: s.privacy,
       };
       const startedAt = new Date().toISOString();
+      // Every render gets its own payload file, otherwise two renders started
+      // close together overwrite each other's input.json before the runner
+      // checks the repository out.
+      const payloadPath = `payloads/${video.id}.json`;
       await commitFile(
         settings.githubToken,
         repo.owner,
         repo.repo,
         settings.githubBranch || 'main',
-        'input.json',
+        payloadPath,
         JSON.stringify(payload, null, 2),
-        `chore: update input payload for ${video.title}`,
+        `chore: add render payload for ${video.title}`,
       );
       trackUsage('renders');
       await triggerWorkflow(
@@ -290,6 +295,7 @@ export function MyVideos() {
         repo.repo,
         settings.githubWorkflow || 'run_automation.yml',
         settings.githubBranch || 'main',
+        { payload: payloadPath },
       );
 
       // Find the run that was just triggered (poll briefly).
@@ -370,7 +376,7 @@ export function MyVideos() {
       favorite: (a, b) => (b.favorite ? 1 : 0) - (a.favorite ? 1 : 0) || b.createdAt.localeCompare(a.createdAt),
     };
     return [...base].sort(sorters[sortBy]);
-  }, [videos, query, filter, sortBy]);
+  }, [videos, query, filter, favoritesOnly, sortBy]);
 
   const bulkRender = async () => {
     const targets = videos.filter((v) => selected.has(v.id));
@@ -383,14 +389,6 @@ export function MyVideos() {
       await new Promise((r) => window.setTimeout(r, 500));
     }
     setSelected(new Set());
-  };
-
-  const queueForRender = (video: StoredVideo) => {
-    updateVideoStatus(video.id, 'Queued');
-    setVideos(loadVideos());
-    setMessage('Video queued for cloud rendering. The Python backend will process this shortly.');
-    window.clearTimeout(messageTimer.current);
-    messageTimer.current = window.setTimeout(() => setMessage(''), 6000);
   };
 
   const downloadPayload = (video: StoredVideo) => {
@@ -419,6 +417,7 @@ export function MyVideos() {
       watermarkEnabled: s.watermarkEnabled,
       watermarkText: s.watermarkText,
       aiScenes: s.aiScenesEnabled,
+      privacy: s.privacy,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -587,7 +586,7 @@ export function MyVideos() {
           <ArrowUpDown className="h-4 w-4 text-slate-500" />
           <select
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as any)}
+            onChange={(e) => setSortBy(e.target.value as 'date' | 'title' | 'status' | 'favorite')}
             className="input-dark !py-1.5 !text-xs"
           >
             <option value="date">Sort: Newest</option>
@@ -700,6 +699,7 @@ export function MyVideos() {
                         setEditScript(v.script);
                         setEditDesc(v.description);
                         setEditTags(v.tags.join(', '));
+                        setNotesDraft(v.notes ?? '');
                       }}
                       className="btn-ghost !py-1.5 !px-2 text-xs"
                       title="Edit script & metadata"
@@ -994,7 +994,7 @@ export function MyVideos() {
                 </div>
                 <div>
                   <label className="mb-1.5 block text-sm font-medium text-slate-300">Notes</label>
-                  <textarea value={notesDraft || (v.notes ?? '')} onChange={(e) => setNotesDraft(e.target.value)} rows={2} className="input-dark" placeholder="Personal notes about this video..." />
+                  <textarea value={notesDraft} onChange={(e) => setNotesDraft(e.target.value)} rows={2} className="input-dark" placeholder="Personal notes about this video..." />
                 </div>
                 <div className="flex justify-end gap-2">
                   <button onClick={() => setEditingId(null)} className="btn-ghost">Cancel</button>
@@ -1006,7 +1006,7 @@ export function MyVideos() {
                         description: editDesc.trim(),
                         tags: editTags.split(',').map((t) => t.trim()).filter(Boolean),
                       });
-                      updateVideoNotes(editingId, notesDraft.trim() || (v.notes ?? ''));
+                      updateVideoNotes(editingId, notesDraft.trim());
                       setVideos(loadVideos());
                       setEditingId(null);
                       setNotesDraft('');

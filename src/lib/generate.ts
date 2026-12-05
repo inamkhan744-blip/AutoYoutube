@@ -271,10 +271,13 @@ async function fetchPexelsClips(queries: string[], pexelsKey: string, limit: num
         const files = (Array.isArray(video.video_files) ? video.video_files : []).filter(
           (f) => typeof f?.link === 'string' && (f?.file_type ? f.file_type === 'video/mp4' : true),
         );
-        const hd = files
-          .filter((f) => (f.width ?? 0) >= 1280)
-          .sort((a, b) => (b.width ?? 0) - (a.width ?? 0))[0];
-        const chosen = hd ?? files[0];
+        // Prefer a 1080p file and never the huge 4K one: a 4K download stalls
+        // the browser and makes long clips far heavier than the render needs.
+        const byWidth = (a: PexelsVideoFile, b: PexelsVideoFile) => (a.width ?? 0) - (b.width ?? 0);
+        const hd = files.filter((f) => (f.width ?? 0) >= 1920).sort(byWidth)[0]
+          ?? files.filter((f) => (f.width ?? 0) >= 1280).sort(byWidth)[0]
+          ?? [...files].sort(byWidth).pop();
+        const chosen = hd;
         if (!chosen?.link) continue;
         if (!Number.isNaN(id)) seen.add(id);
         clips.push({

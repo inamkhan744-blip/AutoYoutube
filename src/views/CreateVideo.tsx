@@ -33,7 +33,9 @@ import { generateScriptVideo } from '@/lib/generate';
 import type { GenerationResult } from '@/lib/generate';
 import {
   loadSettings,
+  loadVideos,
   addVideo,
+  replaceVideo,
   saveSettings,
   EDGE_TTS_VOICES,
   updateVideoClips,
@@ -159,7 +161,7 @@ export function CreateVideo() {
   const running = phase === 'script' || phase === 'footage';
   const currentIdx = stepOrder.indexOf(phase as (typeof stepOrder)[number]);
 
-  const startGeneration = async () => {
+  const startGeneration = async (regenerate = false) => {
     if (!title.trim() || running) return;
     setError('');
     setResult(null);
@@ -198,30 +200,44 @@ export function CreateVideo() {
       setPhase('done');
 
       const words = res.script.trim().split(/\s+/).length;
-      const newId = `v_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-      addVideo({
+      // Regenerating an already saved video updates it in place instead of
+      // piling up duplicates in the library.
+      const existing = regenerate && savedVideoId ? loadVideos().find((v) => v.id === savedVideoId) : undefined;
+      const newId = existing?.id ?? `v_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const video = {
         id: newId,
         title: title.trim(),
         youtubeTitle: res.youtubeTitle,
         description: res.description,
         tags: res.tags,
-        createdAt: new Date().toISOString(),
+        createdAt: existing?.createdAt ?? new Date().toISOString(),
         duration: estimateRuntime(words),
-        status: 'Pending',
+        status: 'Pending' as const,
         niche,
         voice,
         aspectRatio,
         visualStyle,
         thumbText: res.thumbnailText,
-        thumbnailUrl: thumbnailUrl.trim(),
+        thumbnailUrl: existing?.thumbnailUrl || thumbnailUrl.trim(),
         script: res.script,
         clips: res.clips,
-      });
+      };
+      const stored = existing
+        ? replaceVideo({ ...existing, ...video, favorite: existing.favorite, notes: existing.notes })
+        : addVideo(video);
+      if (!stored) {
+        setApplyMsg('Browser storage is full, so this video could not be saved. Delete old videos and try again.');
+      }
       setSavedVideoId(newId);
       trackUsage('gemini');
       trackUsage('pixabay', res.clips.length || 1);
-      // Every video gets a bold channel-style thumbnail straight away.
-      void makeThumbnail(newId, res.thumbnailText || res.youtubeTitle || title.trim(), thumbTemplate);
+      // Auto-build a thumbnail only when the user did not supply one, so a
+      // manual thumbnail is never overwritten.
+      if (!video.thumbnailUrl) {
+        void makeThumbnail(newId, res.thumbnailText || res.youtubeTitle || title.trim(), thumbTemplate);
+      } else {
+        setThumbPreview(video.thumbnailUrl);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
       setPhase('error');
@@ -327,7 +343,7 @@ export function CreateVideo() {
                 type="button"
                 onClick={() => {
                   try {
-                    const synth = (window as any).speechSynthesis;
+                    const synth = window.speechSynthesis;
                     if (!synth) { alert('Voice preview not supported in this browser.'); return; }
                     synth.cancel();
                     setVoicePreviewing(true);
@@ -469,7 +485,7 @@ export function CreateVideo() {
             </p>
           </div>
 
-          <button onClick={startGeneration} disabled={running || !title.trim()} className="btn-primary w-full !py-3 !text-base">
+          <button onClick={() => void startGeneration()} disabled={running || !title.trim()} className="btn-primary w-full !py-3 !text-base">
             {running ? (
               <>
                 <Loader2 className="h-5 w-5 animate-spin" /> Generating...
@@ -516,7 +532,7 @@ export function CreateVideo() {
                   <KeyRound className="h-3 w-3" /> Settings page → API Keys
                 </p>
               )}
-              <button onClick={startGeneration} disabled={!title.trim()} className="btn-primary mt-5 !py-2 !text-xs">
+              <button onClick={() => void startGeneration()} disabled={!title.trim()} className="btn-primary mt-5 !py-2 !text-xs">
                 <Sparkles className="h-3.5 w-3.5" /> Try Again
               </button>
             </div>
@@ -704,6 +720,7 @@ export function CreateVideo() {
                         script: editScript.trim() || result?.script,
                         description: editDesc.trim(),
                         tags: editTags.split(',').map((t) => t.trim()).filter(Boolean),
+                        thumbText: thumbText.trim() || result?.thumbnailText || '',
                       });
                       setApplyMsg('Metadata saved.');
                       window.setTimeout(() => setApplyMsg(''), 2000);
@@ -715,8 +732,8 @@ export function CreateVideo() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => void startGeneration()}
-                    disabled={running || !title.trim()}
+                    onClick={() => void startGeneration(true)}
+                    disabled={running || !title.trim() || !savedVideoId}
                     className="btn-ghost !py-1.5 !px-3 text-xs"
                   >
                     <Sparkles className="h-3.5 w-3.5" /> Regenerate
@@ -844,6 +861,7 @@ export function CreateVideo() {
                       onClick={() => {
                         if (!savedVideoId || !thumbPreview) return;
                         updateVideoThumbnail(savedVideoId, thumbPreview);
+                        if (thumbText.trim()) updateVideoScript(savedVideoId, { thumbText: thumbText.trim() });
                         setApplyMsg('Thumbnail saved to the video.');
                         window.setTimeout(() => setApplyMsg(''), 2500);
                       }}

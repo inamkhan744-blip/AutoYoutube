@@ -186,12 +186,14 @@ function fitTitle(
   let lines: string[] = [text];
   let size = maxSize;
   ctx.direction = urdu ? 'rtl' : 'ltr';
-  for (size = maxSize; size >= minSize; size -= 4) {
+  // Never step below minSize: the smallest size that still fits is the floor.
+  for (let candidate = maxSize; candidate >= minSize; candidate -= 4) {
+    size = candidate;
     ctx.font = urdu
-      ? `700 ${size}px "Noto Nastaliq Urdu", "Noto Sans", serif`
-      : `900 ${size}px "Noto Sans", system-ui, sans-serif`;
+      ? `700 ${candidate}px "Noto Nastaliq Urdu", "Noto Sans", serif`
+      : `900 ${candidate}px "Noto Sans", system-ui, sans-serif`;
     lines = wrapText(ctx, text, maxWidth);
-    const lineHeight = size * (urdu ? 1.65 : 1.08);
+    const lineHeight = candidate * (urdu ? 1.65 : 1.08);
     const fits = lines.length <= maxLines && lines.length * lineHeight <= maxHeight;
     if (fits && lines.every((line) => ctx.measureText(line).width <= maxWidth)) break;
   }

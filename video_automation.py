@@ -1127,7 +1127,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="OAuth client secrets JSON",
     )
     parser.add_argument("--token", default=os.getenv("TOKEN_FILE", DEFAULT_TOKEN_FILE), help="Cached OAuth token")
-    parser.add_argument("--privacy", default="private", choices=["public", "unlisted", "private"])
+    parser.add_argument(
+        "--privacy",
+        default=None,
+        choices=["public", "unlisted", "private"],
+        help="Upload privacy; the payload's privacy field wins, then this flag, then private.",
+    )
     parser.add_argument("--skip-upload", action="store_true", help="Only render the video")
     return parser.parse_args(argv)
 
@@ -1193,7 +1198,8 @@ def main(argv: list[str] | None = None) -> int:
         build_dir / "render.mp4",
         aspect_ratio=aspect_ratio,
         music_path=music_path,
-        music_volume=float(payload.get("musicVolume") or 0.15),
+        # 0 is a valid volume (music muted) and must not fall back to 0.15.
+        music_volume=float(payload.get("musicVolume") if payload.get("musicVolume") is not None else 0.15),
         quality=quality,
         image_paths=image_paths,
     )
@@ -1223,11 +1229,15 @@ def main(argv: list[str] | None = None) -> int:
         log("Skipping YouTube upload (--skip-upload)")
         return 0
 
+    privacy = str(payload.get("privacy") or args.privacy or "private")
+    if privacy not in ("public", "unlisted", "private"):
+        privacy = "private"
+
     try:
         video_id = upload_to_youtube(
             video_path,
             payload,
-            args.privacy,
+            privacy,
             Path(args.client_secrets),
             Path(args.token),
             thumbnail_path,
