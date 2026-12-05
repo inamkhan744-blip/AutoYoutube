@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   Sparkles,
   Loader2,
@@ -19,6 +19,7 @@ import {
   Trash2,
   Download,
   Volume2,
+  ChevronDown,
 } from 'lucide-react';
 import { generateScriptVideo } from '@/lib/generate';
 import type { GenerationResult } from '@/lib/generate';
@@ -51,6 +52,24 @@ const TEMPLATES: { id: string; label: string; title: string; niche: string; leng
   { id: 'moral-kindness', label: 'Moral Story - Kindness', title: 'The Stranger and the Kind Heart', niche: 'Moral Stories', length: '5 mins' },
 ];
 
+const NICHE_OPTIONS = [
+  'Islamic History',
+  'Moral Stories',
+  'Tech & Gadgets',
+  'Gaming',
+  'Motivation',
+  'Science',
+  'History',
+  'Finance',
+  'Health & Fitness',
+  'Travel',
+  'Education',
+  'Entertainment',
+  'News',
+  'Sports',
+  'Food & Cooking',
+];
+
 export function CreateVideo() {
   const [title, setTitle] = useState('');
   const [length, setLength] = useState('5 mins');
@@ -58,6 +77,8 @@ export function CreateVideo() {
   const [template, setTemplate] = useState('');
   const [voice, setVoice] = useState(() => loadSettings().voice);
   const [niche, setNiche] = useState('Islamic History');
+  const [nicheOpen, setNicheOpen] = useState(false);
+  const nicheRef = useRef<HTMLDivElement>(null);
   const [thumbnailUrl, setThumbnailUrl] = useState('');
   const [phase, setPhase] = useState<Phase>('idle');
   const [error, setError] = useState('');
@@ -71,6 +92,16 @@ export function CreateVideo() {
   useEffect(() => {
     if (result) setOrderedClips(result.clips);
   }, [result]);
+
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      if (nicheRef.current && !nicheRef.current.contains(e.target as Node)) {
+        setNicheOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, []);
 
   const changeVoice = (v: string) => {
     setVoice(v);
@@ -230,26 +261,44 @@ export function CreateVideo() {
             </div>
             <div>
               <label htmlFor="niche" className="mb-1.5 block text-sm font-medium text-slate-300">Video Niche (any topic)</label>
-              <input
-                id="niche"
-                list="niche-options"
-                value={niche}
-                onChange={(e) => setNiche(e.target.value)}
-                placeholder="e.g. Islamic History, Tech, Gaming, Motivation"
-                className="input-dark"
-              />
-              <datalist id="niche-options">
-                <option value="Islamic History" />
-                <option value="Moral Stories" />
-                <option value="Tech & Gadgets" />
-                <option value="Gaming" />
-                <option value="Motivation" />
-                <option value="Science" />
-                <option value="History" />
-                <option value="Finance" />
-                <option value="Health & Fitness" />
-                <option value="Travel" />
-              </datalist>
+              <div className="relative" ref={nicheRef}>
+                <input
+                  id="niche"
+                  value={niche}
+                  onChange={(e) => setNiche(e.target.value)}
+                  onFocus={() => setNicheOpen(true)}
+                  onClick={() => setNicheOpen(true)}
+                  placeholder="e.g. Islamic History, Tech, Gaming, Motivation"
+                  className="input-dark pr-9"
+                  autoComplete="off"
+                />
+                <button
+                  type="button"
+                  aria-label="Open niche list"
+                  onClick={() => setNicheOpen((o) => !o)}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:text-slate-200"
+                >
+                  <ChevronDown className="h-4 w-4" />
+                </button>
+                {nicheOpen && (
+                  <ul className="absolute z-20 mt-1 max-h-56 w-full overflow-auto rounded-xl border border-surface-border bg-surface-2 py-1 shadow-lg">
+                    {NICHE_OPTIONS.map((n) => (
+                      <li key={n}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNiche(n);
+                            setNicheOpen(false);
+                          }}
+                          className="w-full px-4 py-2 text-left text-sm text-slate-100 hover:bg-surface-3"
+                        >
+                          {n}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
             </div>
           </div>
 
