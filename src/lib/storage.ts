@@ -18,9 +18,16 @@ export interface AppSettings {
   autoUpload: boolean;
   scheduleEnabled: boolean;
   scheduleTime: string;
+  // GitHub Actions cloud render (free runners)
+  githubRepo: string;
+  githubToken: string;
+  githubBranch: string;
+  githubWorkflow: string;
 }
 
-export type VideoStatus = 'Queued' | 'Pending' | 'Rendering' | 'Uploaded' | 'Failed';
+export type VideoStatus = 'Queued' | 'Pending' | 'Rendering' | 'Rendered' | 'Uploaded' | 'Failed';
+
+export type RenderStatus = 'idle' | 'queued' | 'in_progress' | 'completed' | 'failed';
 
 export interface StoredVideo {
   id: string;
@@ -36,6 +43,13 @@ export interface StoredVideo {
   thumbnailUrl: string;
   script: string;
   clips: Clip[];
+  // GitHub Actions render tracking
+  renderRunId?: number;
+  renderRunUrl?: string;
+  renderStatus?: RenderStatus;
+  renderConclusion?: string;
+  renderStartedAt?: string;
+  renderUpdatedAt?: string;
 }
 
 const SETTINGS_KEY = 'autotube:settings';
@@ -70,6 +84,10 @@ const defaultSettings: AppSettings = {
   autoUpload: true,
   scheduleEnabled: false,
   scheduleTime: '09:00',
+  githubRepo: '',
+  githubToken: '',
+  githubBranch: 'main',
+  githubWorkflow: 'run_automation.yml',
 };
 
 // Gemini sometimes returns the script as a JSON string that wraps the real
@@ -131,6 +149,12 @@ export function loadVideos(): StoredVideo[] {
       thumbnailUrl: v.thumbnailUrl ?? '',
       script: cleanScript(v.script),
       clips: Array.isArray(v.clips) ? v.clips : [],
+      renderRunId: typeof v.renderRunId === 'number' ? v.renderRunId : undefined,
+      renderRunUrl: typeof v.renderRunUrl === 'string' ? v.renderRunUrl : undefined,
+      renderStatus: typeof v.renderStatus === 'string' ? (v.renderStatus as RenderStatus) : undefined,
+      renderConclusion: typeof v.renderConclusion === 'string' ? v.renderConclusion : undefined,
+      renderStartedAt: typeof v.renderStartedAt === 'string' ? v.renderStartedAt : undefined,
+      renderUpdatedAt: typeof v.renderUpdatedAt === 'string' ? v.renderUpdatedAt : undefined,
     })) as StoredVideo[];
   } catch {
     return [];

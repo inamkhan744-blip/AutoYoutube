@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { Clock, Check, Zap, AlertTriangle, Cpu, RefreshCw, Loader2 } from 'lucide-react';
+import { Clock, Check, Zap, AlertTriangle, Cpu, RefreshCw, Loader2, Cloud, Link2 } from 'lucide-react';
+import { parseRepo, getRepoInfo } from '@/lib/github';
 import { Toggle } from '@/components/ui';
 import { loadSettings, saveSettings, GEMINI_MODELS, EDGE_TTS_VOICES } from '@/lib/storage';
 import type { AppSettings } from '@/lib/storage';
@@ -46,6 +47,8 @@ export function Settings() {
   const [saved, setSaved] = useState(false);
   const [models, setModels] = useState<GeminiModelOption[]>(GEMINI_MODELS);
   const [fetchingModels, setFetchingModels] = useState(false);
+  const [testingGh, setTestingGh] = useState(false);
+  const [ghTestMsg, setGhTestMsg] = useState('');
 
   const set = <K extends keyof AppSettings>(key: K, value: AppSettings[K]) =>
     setSettings((s) => ({ ...s, [key]: value }));
@@ -94,6 +97,28 @@ export function Settings() {
   const modelOptions: GeminiModelOption[] = models.some((m) => m.id === settings.geminiModel)
     ? models
     : [{ id: settings.geminiModel, label: settings.geminiModel }, ...models];
+
+  const testGhConnection = async () => {
+    const repo = parseRepo(settings.githubRepo);
+    if (!repo) {
+      setGhTestMsg('Enter a valid repository (owner/name).');
+      return;
+    }
+    if (!settings.githubToken.trim()) {
+      setGhTestMsg('Enter a GitHub token first.');
+      return;
+    }
+    setTestingGh(true);
+    setGhTestMsg('');
+    try {
+      const info = await getRepoInfo(settings.githubToken, repo.owner, repo.repo);
+      setGhTestMsg(`Connected. Default branch: ${info.default_branch}`);
+    } catch (err) {
+      setGhTestMsg(err instanceof Error ? err.message : 'Connection failed.');
+    } finally {
+      setTestingGh(false);
+    }
+  };
 
   const handleSave = () => {
     saveSettings(settings);
@@ -251,6 +276,65 @@ export function Settings() {
             onChange={(e) => set('scheduleTime', e.target.value)}
             className="input-dark sm:justify-self-end sm:w-40"
           />
+        </div>
+      </section>
+
+      {/* GitHub cloud render */}
+      <section className="card p-6">
+        <div className="mb-5 flex items-center gap-3">
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-500/20 bg-emerald-500/10">
+            <Cloud className="h-[18px] w-[18px] text-emerald-400" />
+          </span>
+          <div>
+            <h2 className="text-sm font-semibold text-white">GitHub Cloud Render (free)</h2>
+            <p className="text-xs text-slate-500">
+              Render and upload videos on free GitHub Actions runners instead of your own machine. Needs a repo with the
+              AutoTube workflow and a personal access token (workflow scope).
+            </p>
+          </div>
+        </div>
+        <div className="space-y-5">
+          <Field
+            label="Repository"
+            hint="owner/name, e.g. inamkhan744-blip/AutoYoutube"
+            value={settings.githubRepo}
+            onChange={(v) => set('githubRepo', v)}
+            placeholder="owner/repo"
+          />
+          <Field
+            label="Personal Access Token"
+            hint="GitHub → Settings → Developer settings → Personal access tokens (classic), scope: workflow. Stored in this browser only."
+            value={settings.githubToken}
+            onChange={(v) => set('githubToken', v)}
+            placeholder="ghp_..."
+            type="password"
+          />
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+            <Field
+              label="Branch"
+              value={settings.githubBranch}
+              onChange={(v) => set('githubBranch', v)}
+              placeholder="main"
+            />
+            <Field
+              label="Workflow file"
+              value={settings.githubWorkflow}
+              onChange={(v) => set('githubWorkflow', v)}
+              placeholder="run_automation.yml"
+            />
+          </div>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => void testGhConnection()}
+              disabled={testingGh}
+              className="btn-ghost !py-1.5 !px-3 text-xs"
+            >
+              {testingGh ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Link2 className="h-3.5 w-3.5" />}
+              {testingGh ? 'Testing...' : 'Test connection'}
+            </button>
+            {ghTestMsg && <p className="text-xs text-slate-400">{ghTestMsg}</p>}
+          </div>
         </div>
       </section>
 

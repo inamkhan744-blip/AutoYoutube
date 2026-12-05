@@ -4,6 +4,7 @@ const statusStyles: Record<VideoStatus, { dot: string; text: string; bg: string 
   Queued: { dot: 'bg-violet-400', text: 'text-violet-300', bg: 'bg-violet-400/10 border-violet-400/20' },
   Pending: { dot: 'bg-amber-400', text: 'text-amber-300', bg: 'bg-amber-400/10 border-amber-400/20' },
   Rendering: { dot: 'bg-sky-400', text: 'text-sky-300', bg: 'bg-sky-400/10 border-sky-400/20' },
+  Rendered: { dot: 'bg-teal-400', text: 'text-teal-300', bg: 'bg-teal-400/10 border-teal-400/20' },
   Uploaded: { dot: 'bg-emerald-400', text: 'text-emerald-300', bg: 'bg-emerald-400/10 border-emerald-400/20' },
   Failed: { dot: 'bg-rose-400', text: 'text-rose-300', bg: 'bg-rose-400/10 border-rose-400/20' },
 };

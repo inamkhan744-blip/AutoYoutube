@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState, useEffect, useCallback } from 'react';
 import {
   Search,
   ExternalLink,
@@ -9,12 +9,15 @@ import {
   Download,
   CloudUpload,
   CheckCircle2,
+  Loader2,
+  AlertTriangle,
 } from 'lucide-react';
-import { loadVideos, updateVideoStatus } from '@/lib/storage';
-import type { StoredVideo, VideoStatus } from '@/lib/storage';
+import { loadVideos, updateVideoStatus, loadSettings, saveVideos } from '@/lib/storage';
+import type { StoredVideo, VideoStatus, RenderStatus } from '@/lib/storage';
+import { parseRepo, commitFile, triggerWorkflow, listRecentRuns, getRun, renderStatusToVideoStatus } from '@/lib/github';
 import { StatusBadge } from '@/components/ui';
 
-const filters: ('All' | VideoStatus)[] = ['All', 'Queued', 'Pending', 'Rendering', 'Uploaded', 'Failed'];
+const filters: ('All' | VideoStatus)[] = ['All', 'Queued', 'Pending', 'Rendering', 'Rendered', 'Uploaded', 'Failed'];
 
 function formatDate(iso: string): string {
   return iso.slice(0, 10);
@@ -83,7 +86,163 @@ export function MyVideos() {
   const [filter, setFilter] = useState<'All' | VideoStatus>('All');
   const [message, setMessage] = useState('');
   const [detailId, setDetailId] = useState<string | null>(null);
+  const [renderingId, setRenderingId] = useState<string | null>(null);
   const messageTimer = useRef<number | undefined>(undefined);
+  const pollTimers = useRef<Record<string, number>>({});
+
+  const patchVideo = useCallback((id: string, patch: Partial<StoredVideo>) => {
+    const videos = loadVideos().map((v) => (v.id === id ? { ...v, ...patch } : v));
+    saveVideos(videos);
+    setVideos(videos);
+  }, []);
+
+  const pollRun = useCallback(
+    async (videoId: string, runId: number) => {
+      const settings = loadSettings();
+      const repo = parseRepo(settings.githubRepo);
+      if (!repo || !settings.githubToken) return;
+      try {
+        const run = await getRun(settings.githubToken, repo.owner, repo.repo, runId);
+        const { renderStatus, done } = renderStatusToVideoStatus(run);
+        const patch: Partial<StoredVideo> = {
+          renderStatus,
+          renderConclusion: run.conclusion ?? undefined,
+          renderRunUrl: run.html_url,
+          renderUpdatedAt: new Date().toISOString(),
+        };
+        if (done) {
+          patch.status = run.conclusion === 'success' ? 'Rendered' : 'Failed';
+        } else {
+          patch.status = 'Rendering';
+        }
+        patchVideo(videoId, patch);
+        if (done) {
+          if (pollTimers.current[videoId]) {
+            window.clearInterval(pollTimers.current[videoId]);
+            delete pollTimers.current[videoId];
+          }
+          setRenderingId(null);
+          setMessage(
+            run.conclusion === 'success'
+              ? 'Cloud render finished. Open the run link to download the video (artifact) and check the YouTube upload.'
+              : `Cloud render finished with conclusion: ${run.conclusion ?? 'unknown'}.`,
+          );
+          window.clearTimeout(messageTimer.current);
+          messageTimer.current = window.setTimeout(() => setMessage(''), 8000);
+        }
+      } catch {
+        // ignore transient polling errors
+      }
+    },
+    [patchVideo],
+  );
+
+  const renderOnGitHub = async (video: StoredVideo) => {
+    const settings = loadSettings();
+    const repo = parseRepo(settings.githubRepo);
+    if (!repo) {
+      setMessage('Set a valid GitHub repository (owner/name) in Settings first.');
+      return;
+    }
+    if (!settings.githubToken.trim()) {
+      setMessage('Add a GitHub personal access token in Settings first.');
+      return;
+    }
+    setRenderingId(video.id);
+    setMessage('');
+    try {
+      const payload = {
+        title: video.youtubeTitle || video.title,
+        description: video.description,
+        tags: video.tags,
+        script: video.script,
+        voiceId: video.voice,
+        videoUrls: video.clips.map((c) => c.url),
+        thumbnailUrl: video.thumbnailUrl,
+      };
+      const startedAt = new Date().toISOString();
+      await commitFile(
+        settings.githubToken,
+        repo.owner,
+        repo.repo,
+        settings.githubBranch || 'main',
+        'input.json',
+        JSON.stringify(payload, null, 2),
+        `chore: update input payload for ${video.title}`,
+      );
+      await triggerWorkflow(
+        settings.githubToken,
+        repo.owner,
+        repo.repo,
+        settings.githubWorkflow || 'run_automation.yml',
+        settings.githubBranch || 'main',
+      );
+
+      // Find the run that was just triggered (poll briefly).
+      let runId: number | null = null;
+      let runUrl: string | undefined;
+      for (let attempt = 0; attempt < 8; attempt++) {
+        await new Promise((r) => window.setTimeout(r, 2000));
+        try {
+          const runs = await listRecentRuns(
+            settings.githubToken,
+            repo.owner,
+            repo.repo,
+            settings.githubWorkflow || 'run_automation.yml',
+            settings.githubBranch || 'main',
+            startedAt,
+          );
+          if (runs.length > 0) {
+            runId = runs[0].id;
+            runUrl = runs[0].html_url;
+            break;
+          }
+        } catch {
+          // retry
+        }
+      }
+
+      patchVideo(video.id, {
+        status: 'Rendering',
+        renderStatus: 'queued',
+        renderRunId: runId ?? undefined,
+        renderRunUrl: runUrl,
+        renderStartedAt: startedAt,
+        renderUpdatedAt: new Date().toISOString(),
+      });
+
+      if (runId) {
+        // Start polling.
+        pollTimers.current[video.id] = window.setInterval(() => {
+          void pollRun(video.id, runId);
+        }, 15000);
+        void pollRun(video.id, runId);
+      } else {
+        setRenderingId(null);
+        setMessage('Workflow triggered, but the run id could not be found yet. Check GitHub Actions manually.');
+      }
+    } catch (err) {
+      setRenderingId(null);
+      setMessage(err instanceof Error ? err.message : 'Failed to trigger cloud render.');
+    }
+  };
+
+  // Resume polling for any renders already in progress when the page loads.
+  useEffect(() => {
+    const videos = loadVideos();
+    videos.forEach((v) => {
+      if (v.renderRunId && (v.renderStatus === 'queued' || v.renderStatus === 'in_progress')) {
+        pollTimers.current[v.id] = window.setInterval(() => {
+          void pollRun(v.id, v.renderRunId!);
+        }, 15000);
+        void pollRun(v.id, v.renderRunId!);
+      }
+    });
+    return () => {
+      Object.values(pollTimers.current).forEach((t) => window.clearInterval(t));
+      pollTimers.current = {};
+    };
+  }, [pollRun]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -149,6 +308,16 @@ export function MyVideos() {
         </div>
       )}
 
+      {(!loadSettings().githubRepo || !loadSettings().githubToken) && (
+        <div className="flex items-start gap-3 rounded-xl border border-amber-400/20 bg-amber-400/5 p-4">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+          <p className="text-xs leading-relaxed text-amber-200/80">
+            Cloud render is not configured yet. Add your GitHub repository and personal access token in Settings to enable
+            one-click "Render on GitHub". Until then, use "Download Payload (JSON)" and run the GitHub Action manually.
+          </p>
+        </div>
+      )}
+
       {/* Status filters */}
       <div className="flex flex-wrap items-center gap-2">
         <ListFilter className="h-4 w-4 text-slate-500" />
@@ -191,17 +360,29 @@ export function MyVideos() {
                 <td className="px-5 py-4"><StatusBadge status={v.status} /></td>
                 <td className="px-5 py-4 text-right" onClick={(e) => e.stopPropagation()}>
                   <div className="flex items-center justify-end gap-2">
-                    {v.status === 'Uploaded' ? (
-                      <button className="btn-ghost !py-1.5 !px-3 text-xs" onClick={() => setDetailId(v.id)}>
-                        <ExternalLink className="h-3.5 w-3.5" /> View on YouTube
-                      </button>
-                    ) : (
+                    {v.renderRunUrl && (
+                      <a
+                        href={v.renderRunUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn-ghost !py-1.5 !px-3 text-xs hover:!text-sky-300"
+                        title="Open GitHub Actions run"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" /> Run
+                      </a>
+                    )}
+                    {v.status !== 'Uploaded' && v.status !== 'Rendered' && (
                       <button
                         className="btn-ghost !py-1.5 !px-3 text-xs hover:!text-emerald-300"
-                        disabled={v.status === 'Failed'}
-                        onClick={() => queueForRender(v)}
+                        disabled={renderingId === v.id || v.status === 'Failed'}
+                        onClick={() => void renderOnGitHub(v)}
                       >
-                        <CloudUpload className="h-3.5 w-3.5" /> Send to Cloud for Render
+                        {renderingId === v.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <CloudUpload className="h-3.5 w-3.5" />
+                        )}
+                        Render on GitHub
                       </button>
                     )}
                     <button className="btn-ghost !py-1.5 !px-3 text-xs" onClick={() => downloadPayload(v)}>
@@ -237,17 +418,24 @@ export function MyVideos() {
               className="mt-3 flex flex-wrap justify-end gap-2 border-t border-surface-border pt-3"
               onClick={(e) => e.stopPropagation()}
             >
-              {v.status === 'Uploaded' ? (
-                <button className="btn-ghost !py-1.5 !px-3 text-xs" onClick={() => setDetailId(v.id)}>
-                  <ExternalLink className="h-3.5 w-3.5" /> View on YouTube
-                </button>
-              ) : (
+              {v.renderRunUrl && (
+                <a
+                  href={v.renderRunUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-ghost !py-1.5 !px-3 text-xs hover:!text-sky-300"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" /> Run
+                </a>
+              )}
+              {v.status !== 'Uploaded' && v.status !== 'Rendered' && (
                 <button
                   className="btn-ghost !py-1.5 !px-3 text-xs hover:!text-emerald-300"
-                  disabled={v.status === 'Failed'}
-                  onClick={() => queueForRender(v)}
+                  disabled={renderingId === v.id || v.status === 'Failed'}
+                  onClick={() => void renderOnGitHub(v)}
                 >
-                  <CloudUpload className="h-3.5 w-3.5" /> Send to Cloud for Render
+                  {renderingId === v.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CloudUpload className="h-3.5 w-3.5" />}
+                  Render on GitHub
                 </button>
               )}
               <button className="btn-ghost !py-1.5 !px-3 text-xs" onClick={() => downloadPayload(v)}>
