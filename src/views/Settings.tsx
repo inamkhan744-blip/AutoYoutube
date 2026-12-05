@@ -127,10 +127,11 @@ export function Settings() {
   };
 
   return (
-    <div className="animate-fadeIn max-w-3xl space-y-6">
+    <div className="animate-fadeIn max-w-4xl space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-white">Settings</h1>
-        <p className="mt-1 text-sm text-slate-400">Connect your API keys and automate your upload schedule.</p>
+        <p className="eyebrow">Configuration</p>
+        <h1 className="mt-1.5 text-[28px] font-extrabold leading-tight text-white">Settings</h1>
+        <p className="mt-1.5 text-sm text-slate-400">Connect your API keys and automate your upload schedule.</p>
       </div>
 
       <div className="flex items-start gap-3 rounded-xl border border-amber-400/20 bg-amber-400/5 p-4">

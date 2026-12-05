@@ -266,8 +266,9 @@ export function CreateVideo() {
   return (
     <div className="animate-fadeIn space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-white">Create Video</h1>
-        <p className="mt-1 text-sm text-slate-400">Describe your video and let the pipeline do the rest.</p>
+        <p className="eyebrow">Studio</p>
+        <h1 className="mt-1.5 text-[28px] font-extrabold leading-tight text-white">Create Video</h1>
+        <p className="mt-1.5 text-sm text-slate-400">Describe your video and let the pipeline do the rest.</p>
       </div>
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">

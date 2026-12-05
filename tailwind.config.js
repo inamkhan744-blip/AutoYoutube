@@ -5,15 +5,20 @@ export default {
     extend: {
       fontFamily: {
         sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+        display: ['Plus Jakarta Sans', 'Inter', 'system-ui', 'sans-serif'],
       },
       colors: {
         surface: {
-          DEFAULT: '#0B0F14',
-          1: '#11161D',
-          2: '#161D26',
-          3: '#1D2632',
-          border: '#253140',
+          DEFAULT: '#090D12',
+          1: '#0F141B',
+          2: '#141B24',
+          3: '#1C2530',
+          border: '#232E3B',
         },
+      },
+      boxShadow: {
+        soft: '0 24px 48px -32px rgba(0, 0, 0, 0.9)',
+        glow: '0 18px 40px -20px rgba(16, 185, 129, 0.45)',
       },
       keyframes: {
         fadeIn: {

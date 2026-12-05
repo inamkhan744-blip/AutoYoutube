@@ -191,8 +191,9 @@ export function Schedule({ onNavigate }: { onNavigate?: (v: 'create') => void })
     <div className="animate-fadeIn space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">Schedule</h1>
-          <p className="mt-1 text-sm text-slate-400">
+          <p className="eyebrow">Calendar</p>
+          <h1 className="mt-1.5 text-[28px] font-extrabold leading-tight text-white">Schedule</h1>
+          <p className="mt-1.5 text-sm text-slate-400">
             Plan your uploads across all channels, then create them with one click.
           </p>
         </div>

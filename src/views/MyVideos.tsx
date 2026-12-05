@@ -499,8 +499,11 @@ export function MyVideos() {
     <div className="animate-fadeIn space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">My Videos</h1>
-          <p className="mt-1 text-sm text-slate-400">{filtered.length} of {videos.length} videos</p>
+          <p className="eyebrow">Library</p>
+          <h1 className="mt-1.5 text-[28px] font-extrabold leading-tight text-white">My Videos</h1>
+          <p className="mt-1.5 text-sm text-slate-400">
+            {filtered.length} of {videos.length} videos
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => void fillMissingThumbnails()} className="btn-ghost !py-2 !px-3 text-xs">
@@ -646,8 +649,8 @@ export function MyVideos() {
                     </div>
                   </div>
                 </td>
-                <td className="px-5 py-4 text-slate-400">{formatDate(v.createdAt)}</td>
-                <td className="px-5 py-4 text-slate-400">{v.duration}</td>
+                <td className="whitespace-nowrap px-5 py-4 text-slate-400">{formatDate(v.createdAt)}</td>
+                <td className="whitespace-nowrap px-5 py-4 text-slate-400">{v.duration}</td>
                 <td className="px-5 py-4">
                   <StatusBadge status={v.status} />
                   {v.status === 'Rendering' && typeof v.renderProgress === 'number' && (
@@ -748,7 +751,7 @@ export function MyVideos() {
                       <CopyIcon className="h-3.5 w-3.5" /> Copy Meta
                     </button>
                     <button className="btn-ghost !py-1.5 !px-3 text-xs" onClick={() => downloadPayload(v)}>
-                      <Download className="h-3.5 w-3.5" /> Download Payload (JSON)
+                      <Download className="h-3.5 w-3.5" /> Payload JSON
                     </button>
                   </div>
                 </td>
@@ -813,7 +816,7 @@ export function MyVideos() {
                 </button>
               )}
               <button className="btn-ghost !py-1.5 !px-3 text-xs" onClick={() => downloadPayload(v)}>
-                <Download className="h-3.5 w-3.5" /> Download Payload (JSON)
+                <Download className="h-3.5 w-3.5" /> Payload JSON
               </button>
             </div>
           </div>
