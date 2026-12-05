@@ -189,6 +189,7 @@ export function CreateVideo() {
         pexelsKey: settings.pexelsKey,
         geminiModel: settings.geminiModel,
         visualStyle,
+        aspectRatio,
         onStage: (stage) => setPhase(stage),
       });
       setResult(res);
@@ -355,9 +356,10 @@ export function CreateVideo() {
                   } catch { setVoicePreviewing(false); }
                 }}
                 disabled={voicePreviewing}
+                title="Approximate sample from your browser's own speech engine - the rendered video uses the Edge-TTS voice above."
                 className="mt-2 inline-flex items-center gap-1.5 text-xs text-emerald-400 hover:text-emerald-300 disabled:opacity-50"
               >
-                <Volume2 className="h-3.5 w-3.5" /> {voicePreviewing ? 'Playing…' : 'Preview voice'}
+                <Volume2 className="h-3.5 w-3.5" /> {voicePreviewing ? 'Playing…' : 'Browser voice sample'}
               </button>
             </div>
             <div>

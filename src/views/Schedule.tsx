@@ -37,8 +37,18 @@ const NICHES = [
   'Food & Cooking',
 ];
 
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+// Local calendar date. toISOString() is UTC, so it shows yesterday for anyone
+// east of UTC in the early morning (e.g. Pakistan before 5am).
 function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  const d = new Date();
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+function nowTime(): string {
+  const d = new Date();
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
 export function Schedule({ onNavigate }: { onNavigate?: (v: 'create') => void }) {
@@ -115,7 +125,7 @@ export function Schedule({ onNavigate }: { onNavigate?: (v: 'create') => void })
   };
 
   const renderItem = (item: ScheduledItem) => {
-    const overdue = !item.done && `${item.date}T${item.time}` < `${todayIso()}T${new Date().toTimeString().slice(0, 5)}`;
+    const overdue = !item.done && `${item.date}T${item.time}` < `${todayIso()}T${nowTime()}`;
     return (
       <li
         key={item.id}

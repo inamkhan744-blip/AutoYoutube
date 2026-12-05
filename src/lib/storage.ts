@@ -407,8 +407,7 @@ export function duplicateVideo(id: string): StoredVideo | null {
   if (!v) return null;
   const copy: StoredVideo = { ...v, id: `v_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, createdAt: new Date().toISOString(), status: 'Pending', renderRunId: undefined, renderRunUrl: undefined, renderStatus: undefined, renderConclusion: undefined, renderStartedAt: undefined, renderUpdatedAt: undefined, renderProgress: undefined, title: v.title + ' (copy)' };
   videos.unshift(copy);
-  saveVideos(videos);
-  return copy;
+  return saveVideos(videos) ? copy : null;
 }
 
 // Lightweight usage meter (free-tier awareness)

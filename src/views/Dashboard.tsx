@@ -10,10 +10,14 @@ function formatDate(iso: string): string {
 }
 
 function buildStats(videos: StoredVideo[]) {
-  const uploaded = videos.filter((v) => v.status === 'Uploaded').length;
+  // The browser cannot see the YouTube side, so count finished cloud renders
+  // (including uploads already marked) instead of an always-zero counter.
+  const rendered = videos.filter(
+    (v) => v.status === 'Rendered' || v.status === 'Uploaded' || v.renderStatus === 'completed',
+  ).length;
   return [
     { id: 'videos', label: 'Total Videos Generated', value: String(videos.length), delta: 'from your library' },
-    { id: 'uploaded', label: 'Videos Uploaded', value: String(uploaded), delta: `${videos.length - uploaded} not yet uploaded` },
+    { id: 'uploaded', label: 'Videos Rendered', value: String(rendered), delta: `${videos.length - rendered} not rendered yet` },
     { id: 'subs', label: 'YouTube Subscribers', value: '—', delta: 'connect YouTube API' },
     { id: 'revenue', label: 'Estimated Revenue', value: '—', delta: 'connect YouTube API' },
   ];
@@ -202,8 +206,8 @@ export function Dashboard() {
             <Upload className="h-5 w-5 text-emerald-300" />
           </span>
           <div>
-            <p className="text-sm font-semibold text-white">Next auto-upload</p>
-            <p className="text-xs text-slate-500">Uploads run when you press the button.</p>
+            <p className="text-sm font-semibold text-white">Cloud render</p>
+            <p className="text-xs text-slate-500">Runs when you press "Render on GitHub" in My Videos.</p>
           </div>
         </div>
         <div className="card card-hover flex items-center gap-4 p-5">

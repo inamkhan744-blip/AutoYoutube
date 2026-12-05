@@ -69,9 +69,11 @@ export async function generateScriptVideo(opts: {
   pexelsKey?: string;
   geminiModel: string;
   visualStyle?: VisualStyle | string;
+  /** Decides whether Pexels b-roll is searched as portrait or landscape. */
+  aspectRatio?: '16:9' | '9:16';
   onStage?: (stage: 'script' | 'footage') => void;
 }): Promise<GenerationResult> {
-  const { topic, voice, niche, lengthMins, geminiKey, pixabayKey, pexelsKey, geminiModel, visualStyle, onStage } = opts;
+  const { topic, voice, niche, lengthMins, geminiKey, pixabayKey, pexelsKey, geminiModel, visualStyle, aspectRatio, onStage } = opts;
   const style = visualStyleOption(visualStyle);
 
   const words = Math.max(300, Math.round((lengthMins || 5) * 140));
@@ -183,7 +185,7 @@ export async function generateScriptVideo(opts: {
       : [...style.keywords.slice(0, 4), ...fallbackKeywords(niche).slice(0, 4)];
 
   onStage?.('footage');
-  const clips = await fetchClips(queries, pixabayKey, pexelsKey?.trim() || '');
+  const clips = await fetchClips(queries, pixabayKey, pexelsKey?.trim() || '', aspectRatio);
 
   return { script, youtubeTitle, thumbnailText, description, tags, keywords: queries, clips };
 }
@@ -249,7 +251,12 @@ interface PexelsVideo {
 }
 
 /** Free 4K/HD b-roll from Pexels (own free API key, no card needed). */
-async function fetchPexelsClips(queries: string[], pexelsKey: string, limit: number): Promise<Clip[]> {
+async function fetchPexelsClips(
+  queries: string[],
+  pexelsKey: string,
+  limit: number,
+  orientation: 'landscape' | 'portrait',
+): Promise<Clip[]> {
   const clips: Clip[] = [];
   const seen = new Set<number>();
   for (const q of queries.slice(0, 8)) {
@@ -258,7 +265,9 @@ async function fetchPexelsClips(queries: string[], pexelsKey: string, limit: num
       const res = await fetch(
         'https://api.pexels.com/videos/search?query=' +
           encodeURIComponent(q) +
-          '&per_page=4&orientation=landscape&size=medium',
+          '&per_page=4&orientation=' +
+          orientation +
+          '&size=medium',
         { headers: { Authorization: pexelsKey } },
       );
       if (!res.ok) continue;
@@ -310,9 +319,17 @@ function mixClips(pexels: Clip[], pixabay: Clip[]): Clip[] {
   return mixed;
 }
 
-async function fetchClips(queries: string[], pixabayKey: string, pexelsKey: string): Promise<Clip[]> {
+async function fetchClips(
+  queries: string[],
+  pixabayKey: string,
+  pexelsKey: string,
+  aspectRatio?: '16:9' | '9:16',
+): Promise<Clip[]> {
+  // Vertical videos need portrait footage, otherwise every clip is letterboxed
+  // or cropped from a wide shot.
+  const orientation = aspectRatio === '9:16' ? 'portrait' : 'landscape';
   const [pexels, pixabay] = await Promise.all([
-    pexelsKey ? fetchPexelsClips(queries, pexelsKey, 5) : Promise.resolve<Clip[]>([]),
+    pexelsKey ? fetchPexelsClips(queries, pexelsKey, 5, orientation) : Promise.resolve<Clip[]>([]),
     fetchPixabayClips(queries, pixabayKey, TARGET_CLIP_COUNT),
   ]);
   return mixClips(pexels, pixabay);

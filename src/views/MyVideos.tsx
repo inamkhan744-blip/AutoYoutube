@@ -322,10 +322,18 @@ export function MyVideos() {
         }
       }
 
+      if (!runId) {
+        // Do not mark the video as Rendering when no run could be found:
+        // without a run id the poller never starts and the status sticks.
+        setRenderingId(null);
+        setMessage('Workflow triggered, but the run id could not be found yet. Check GitHub Actions manually.');
+        return;
+      }
+
       patchVideo(video.id, {
         status: 'Rendering',
         renderStatus: 'queued',
-        renderRunId: runId ?? undefined,
+        renderRunId: runId,
         renderRunUrl: runUrl,
         renderStartedAt: startedAt,
         renderUpdatedAt: new Date().toISOString(),
@@ -388,6 +396,7 @@ export function MyVideos() {
       await renderOnGitHub(v);
       await new Promise((r) => window.setTimeout(r, 500));
     }
+    setRenderingId(null);
     setSelected(new Set());
   };
 
@@ -473,6 +482,7 @@ export function MyVideos() {
       setMessage('Every video already has a thumbnail.');
       return;
     }
+    let made = 0;
     for (const v of missing) {
       try {
         const hook = v.thumbText || v.youtubeTitle || v.title;
@@ -482,18 +492,19 @@ export function MyVideos() {
           template: 'banner',
           background: pickBackground({ style: v.visualStyle, niche: v.niche, title: `${hook} ${v.title}` }),
         });
-        try {
-          updateVideoThumbnail(v.id, dataUrl);
-        } catch {
-          // storage full: stop trying the rest
-          break;
-        }
+        updateVideoThumbnail(v.id, dataUrl);
+        made += 1;
       } catch {
-        // skip this one and continue
+        // Storage full or canvas failed: report what actually got made.
+        break;
       }
     }
     setVideos(loadVideos());
-    setMessage(`Generated thumbnails for ${missing.length} video(s).`);
+    setMessage(
+      made === missing.length
+        ? `Generated thumbnails for ${made} video(s).`
+        : `Generated ${made} of ${missing.length} thumbnails - browser storage is full, delete some videos and try again.`,
+    );
   };
 
   const detailVideo = videos.find((v) => v.id === detailId) ?? null;
@@ -710,7 +721,12 @@ export function MyVideos() {
                       type="button"
                       onClick={() => {
                         const c = duplicateVideo(v.id);
-                        if (c) { setVideos(loadVideos()); setMessage('Video duplicated.'); }
+                        if (c) {
+                          setVideos(loadVideos());
+                          setMessage('Video duplicated.');
+                        } else {
+                          setMessage('Could not duplicate: browser storage is full. Delete some videos and try again.');
+                        }
                       }}
                       className="btn-ghost !py-1.5 !px-2 text-xs"
                       title="Duplicate"

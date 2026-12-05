@@ -918,6 +918,8 @@ def burn_subtitles(
         filters.append(f"subtitles={srt_path.name}:fontsdir={fonts_dir.name}:force_style='{style}'")
 
     watermark_file = "watermark.txt"
+    if watermark_text and font_path is None:
+        log("WARNING: watermark requested but no font file is available, skipping it")
     if watermark_text and font_path is not None:
         # Text goes through a textfile so quotes, commas and percentages in a
         # channel name never break the filter graph.
@@ -1204,13 +1206,19 @@ def main(argv: list[str] | None = None) -> int:
         image_paths=image_paths,
     )
     font_path = ensure_urdu_font(build_dir / "fonts")
+    try:
+        subtitle_font_size = int(float(payload.get("subtitleFontSize")))
+    except (TypeError, ValueError):
+        subtitle_font_size = 24
+    if subtitle_font_size <= 0:
+        subtitle_font_size = 24
     watermark_text = str(payload.get("watermarkText") or "") if payload.get("watermarkEnabled") else ""
     video_path = burn_subtitles(
         rendered_path,
         srt_path,
         font_path,
         output_path,
-        font_size=int(payload.get("subtitleFontSize") or 24),
+        font_size=subtitle_font_size,
         colour=str(payload.get("subtitleColor") or "#ffffff"),
         position=str(payload.get("subtitlePosition") or "bottom"),
         quality=quality,
