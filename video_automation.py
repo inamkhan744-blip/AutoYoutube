@@ -42,7 +42,14 @@ from urllib.parse import urlparse
 import requests
 from edge_tts import Communicate
 from edge_tts.exceptions import NoAudioReceived
-from moviepy import AudioFileClip, CompositeVideoClip, VideoFileClip, concatenate_videoclips
+from moviepy import (
+    AudioFileClip,
+    CompositeAudioClip,
+    CompositeVideoClip,
+    VideoFileClip,
+    concatenate_audioclips,
+    concatenate_videoclips,
+)
 from moviepy.video.fx import CrossFadeIn
 
 SCOPES = ["https://www.googleapis.com/auth/youtube.upload"]
@@ -54,6 +61,13 @@ DEFAULT_CLIENT_SECRETS = "client_secrets.json"
 DEFAULT_TOKEN_FILE = "token.pickle"
 TARGET_SIZE = (1920, 1080)
 TARGET_FPS = 30
+
+
+def target_size_for(aspect_ratio: str) -> tuple[int, int]:
+    """Return (width, height) for the requested aspect ratio."""
+    if str(aspect_ratio or "").strip() == "9:16":
+        return (1080, 1920)
+    return (1920, 1080)
 # Overlap between consecutive clips for a soft cinematic crossfade.
 CROSSFADE_SECONDS = 1.0
 # Slightly slower narration reads better for Urdu storytelling.
@@ -115,6 +129,10 @@ def load_payload(path: Path) -> dict[str, Any]:
     payload.setdefault("tags", [])
     payload.setdefault("voiceId", DEFAULT_VOICE)
     payload.setdefault("thumbnailUrl", "")
+    payload.setdefault("aspectRatio", "16:9")
+    payload.setdefault("musicEnabled", False)
+    payload.setdefault("musicUrl", "")
+    payload.setdefault("musicVolume", 0.15)
     return payload
 
 
@@ -340,8 +358,18 @@ def _ken_burns(clip: VideoFileClip, index: int) -> VideoFileClip:
     return CompositeVideoClip([zoomed.with_position("center")], size=TARGET_SIZE).with_duration(duration)
 
 
-def build_video(clip_paths: list[Path], audio_path: Path, out_path: Path) -> Path:
+def build_video(
+    clip_paths: list[Path],
+    audio_path: Path,
+    out_path: Path,
+    aspect_ratio: str = "16:9",
+    music_path: Path | None = None,
+    music_volume: float = 0.15,
+) -> Path:
     """Stitch clips to the narration length and mux the narration on top."""
+    global TARGET_SIZE
+    TARGET_SIZE = target_size_for(aspect_ratio)
+
     audio = AudioFileClip(str(audio_path))
     narration_length = float(audio.duration or 0)
     if narration_length <= 0:
@@ -350,6 +378,7 @@ def build_video(clip_paths: list[Path], audio_path: Path, out_path: Path) -> Pat
 
     sources: list[VideoFileClip] = []
     final = None
+    music_clip = None
     try:
         for path in clip_paths:
             clip = VideoFileClip(str(path))
@@ -368,10 +397,33 @@ def build_video(clip_paths: list[Path], audio_path: Path, out_path: Path) -> Pat
         repeats = max(1, ceil(narration_length / sequence.duration))
         looped = sequence if repeats == 1 else concatenate_videoclips([sequence] * repeats, method="compose")
 
-        # Narration only: the stock clips are muted and no music bed is added.
-        final = looped.subclipped(0, narration_length).with_audio(audio)
+        video = looped.subclipped(0, narration_length)
+
+        # Mix the narration with an optional background music bed.
+        audio_bed = audio
+        if music_path is not None and music_path.exists():
+            try:
+                music_clip = AudioFileClip(str(music_path))
+                # Loop the music to the narration length.
+                if music_clip.duration and music_clip.duration > 0:
+                    music_repeats = max(1, ceil(narration_length / float(music_clip.duration)))
+                    music_looped = (
+                        music_clip
+                        if music_repeats == 1
+                        else concatenate_audioclips([music_clip] * music_repeats)
+                    )
+                    music_looped = music_looped.subclipped(0, narration_length).with_volume_factor(
+                        max(0.0, min(1.0, float(music_volume)))
+                    )
+                    audio_bed = CompositeAudioClip([audio, music_looped])
+                    log("Mixed background music into the soundtrack")
+            except Exception as exc:  # pragma: no cover - best effort
+                log(f"WARNING: background music could not be mixed ({exc})")
+                audio_bed = audio
+
+        final = video.with_audio(audio_bed)
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        log(f"Writing {out_path} ({narration_length:.1f}s)")
+        log(f"Writing {out_path} ({narration_length:.1f}s, {TARGET_SIZE[0]}x{TARGET_SIZE[1]})")
         final.write_videofile(
             str(out_path),
             fps=TARGET_FPS,
@@ -387,6 +439,8 @@ def build_video(clip_paths: list[Path], audio_path: Path, out_path: Path) -> Pat
         for clip in sources:
             clip.close()
         audio.close()
+        if music_clip is not None:
+            music_clip.close()
 
     if not out_path.exists() or out_path.stat().st_size == 0:
         raise RuntimeError("Rendering finished without producing a video file.")
@@ -638,14 +692,32 @@ def main(argv: list[str] | None = None) -> int:
 
     script = str(payload["script"])
     voice = str(payload.get("voiceId") or DEFAULT_VOICE)
+    aspect_ratio = str(payload.get("aspectRatio") or "16:9")
 
     audio_path, srt_path = synthesize_audio(script, voice, build_dir / "narration.mp3")
     audio_path = normalize_loudness(audio_path, build_dir / "narration_norm.mp3")
     clip_paths = download_videos([str(url) for url in payload["videoUrls"]], build_dir / "clips")
     thumbnail_path = download_thumbnail(str(payload.get("thumbnailUrl") or ""), build_dir)
 
+    music_path = None
+    if payload.get("musicEnabled") and payload.get("musicUrl"):
+        try:
+            music_path = build_dir / "music.mp3"
+            download_file(str(payload["musicUrl"]), music_path)
+            log("Downloaded background music")
+        except (requests.RequestException, RuntimeError) as exc:
+            log(f"WARNING: background music download failed ({exc})")
+            music_path = None
+
     output_path = Path(args.output)
-    rendered_path = build_video(clip_paths, audio_path, build_dir / "render.mp4")
+    rendered_path = build_video(
+        clip_paths,
+        audio_path,
+        build_dir / "render.mp4",
+        aspect_ratio=aspect_ratio,
+        music_path=music_path,
+        music_volume=float(payload.get("musicVolume") or 0.15),
+    )
     font_path = ensure_urdu_font(build_dir / "fonts")
     video_path = burn_subtitles(rendered_path, srt_path, font_path, output_path)
 
