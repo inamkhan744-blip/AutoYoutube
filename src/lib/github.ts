@@ -54,12 +54,20 @@ export async function commitFile(
   message: string,
 ): Promise<{ sha: string }> {
   // Look up existing sha (if file exists) so we can update it.
+  // GET the current file details first; a 404 means the file does not exist yet.
   let sha: string | undefined;
   try {
-    const res = await ghFetch(token, `/repos/${owner}/${repo}/contents/${encodeURIComponent(path).replace(/%2F/g, '/')}?ref=${encodeURIComponent(branch)}`);
-    if (res.ok) {
-      const json = await res.json();
-      if (typeof json?.sha === 'string') sha = json.sha;
+    const res = await ghFetch(token, `/repos/${owner}/${repo}/contents/${encodeURIComponent(path).replace(/%2F/g, '/')}?ref=${encodeURIComponent(branch)}`, {
+      method: 'GET',
+    });
+    if (res.status !== 404) {
+      let json: any = null;
+      try {
+        json = await res.json();
+      } catch {
+        json = null;
+      }
+      if (json && typeof json.sha === 'string') sha = json.sha;
     }
   } catch {
     // ignore; treat as new file

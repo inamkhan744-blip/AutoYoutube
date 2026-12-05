@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import {
   Sparkles,
   Loader2,
@@ -14,10 +14,15 @@ import {
   KeyRound,
   Youtube,
   Tag,
+  ArrowUp,
+  ArrowDown,
+  Trash2,
+  Download,
+  Volume2,
 } from 'lucide-react';
 import { generateScriptVideo } from '@/lib/generate';
 import type { GenerationResult } from '@/lib/generate';
-import { loadSettings, addVideo, saveSettings, EDGE_TTS_VOICES } from '@/lib/storage';
+import { loadSettings, addVideo, saveSettings, EDGE_TTS_VOICES, updateVideoClips, trackUsage } from '@/lib/storage';
 
 type Phase = 'idle' | 'script' | 'footage' | 'done' | 'error';
 
@@ -48,6 +53,14 @@ export function CreateVideo() {
   const [error, setError] = useState('');
   const [result, setResult] = useState<GenerationResult | null>(null);
   const [copied, setCopied] = useState(false);
+  const [orderedClips, setOrderedClips] = useState<GenerationResult['clips']>([]);
+  const [voicePreviewing, setVoicePreviewing] = useState(false);
+  const [savedVideoId, setSavedVideoId] = useState<string | null>(null);
+  const [applyMsg, setApplyMsg] = useState('');
+
+  useEffect(() => {
+    if (result) setOrderedClips(result.clips);
+  }, [result]);
 
   const changeVoice = (v: string) => {
     setVoice(v);
@@ -89,8 +102,9 @@ export function CreateVideo() {
       setPhase('done');
 
       const words = res.script.trim().split(/\s+/).length;
+      const newId = `v_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       addVideo({
-        id: `v_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        id: newId,
         title: title.trim(),
         youtubeTitle: res.youtubeTitle,
         description: res.description,
@@ -104,6 +118,9 @@ export function CreateVideo() {
         script: res.script,
         clips: res.clips,
       });
+      setSavedVideoId(newId);
+      trackUsage('gemini');
+      trackUsage('pixabay', res.clips.length || 1);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
       setPhase('error');
@@ -160,6 +177,26 @@ export function CreateVideo() {
                   <option key={v.id} value={v.id}>{v.label}</option>
                 ))}
               </select>
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    const synth = (window as any).speechSynthesis;
+                    if (!synth) { alert('Voice preview not supported in this browser.'); return; }
+                    synth.cancel();
+                    setVoicePreviewing(true);
+                    const u = new SpeechSynthesisUtterance('Assalam o Alaikum. Yeh ek namuna awaaz hai.');
+                    u.lang = 'ur-PK';
+                    u.onend = () => setVoicePreviewing(false);
+                    u.onerror = () => setVoicePreviewing(false);
+                    synth.speak(u);
+                  } catch { setVoicePreviewing(false); }
+                }}
+                disabled={voicePreviewing}
+                className="mt-2 inline-flex items-center gap-1.5 text-xs text-emerald-400 hover:text-emerald-300 disabled:opacity-50"
+              >
+                <Volume2 className="h-3.5 w-3.5" /> {voicePreviewing ? 'Playing…' : 'Preview voice'}
+              </button>
             </div>
             <div>
               <label htmlFor="niche" className="mb-1.5 block text-sm font-medium text-slate-300">Video Niche</label>
@@ -353,7 +390,7 @@ export function CreateVideo() {
                   </p>
                 ) : (
                   <div className="grid max-h-[26rem] grid-cols-1 gap-3 overflow-y-auto pr-1 sm:grid-cols-2">
-                    {result.clips.map((clip) => (
+                    {orderedClips.map((clip, idx) => (
                       <div key={clip.id} className="overflow-hidden rounded-xl border border-surface-border bg-surface-2">
                         <video
                           src={clip.url}
@@ -363,25 +400,119 @@ export function CreateVideo() {
                           playsInline
                           className="aspect-video w-full bg-black"
                         />
-                        <div className="flex items-center justify-between px-3 py-2">
+                        <div className="flex items-center justify-between gap-2 px-3 py-2">
                           <p className="truncate text-[11px] text-slate-400">
                             {clip.width}×{clip.height} · {clip.duration}s · {clip.quality.toUpperCase()}
                           </p>
-                          <a
-                            href={clip.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="ml-2 shrink-0 text-slate-500 transition-colors hover:text-emerald-400"
-                            aria-label="Open video file"
-                          >
-                            <ExternalLink className="h-3.5 w-3.5" />
-                          </a>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOrderedClips((prev) => {
+                                  if (idx === 0) return prev;
+                                  const next = [...prev];
+                                  [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                                  return next;
+                                });
+                              }}
+                              className="rounded p-1 text-slate-500 hover:bg-surface-3 hover:text-white"
+                              aria-label="Move up"
+                            >
+                              <ArrowUp className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOrderedClips((prev) => {
+                                  if (idx === prev.length - 1) return prev;
+                                  const next = [...prev];
+                                  [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
+                                  return next;
+                                });
+                              }}
+                              className="rounded p-1 text-slate-500 hover:bg-surface-3 hover:text-white"
+                              aria-label="Move down"
+                            >
+                              <ArrowDown className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setOrderedClips((prev) => prev.filter((_, i) => i !== idx))}
+                              className="rounded p-1 text-slate-500 hover:bg-rose-500/20 hover:text-rose-400"
+                              aria-label="Remove clip"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                            <a
+                              href={clip.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="ml-1 text-slate-500 transition-colors hover:text-emerald-400"
+                              aria-label="Open video file"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" />
+                            </a>
+                          </div>
                         </div>
                       </div>
                     ))}
                   </div>
                 )}
                 <p className="mt-2 text-[11px] text-slate-600">Keywords used: {result.keywords.join(', ')}</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!savedVideoId) return;
+                      updateVideoClips(savedVideoId, orderedClips);
+                      setApplyMsg('Clip order saved.');
+                      window.setTimeout(() => setApplyMsg(''), 2000);
+                    }}
+                    disabled={!savedVideoId}
+                    className="btn-ghost !py-1.5 !px-3 text-xs"
+                  >
+                    <Check className="h-3.5 w-3.5" /> Apply clip order
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const canvas = document.createElement('canvas');
+                      canvas.width = 1280; canvas.height = 720;
+                      const ctx = canvas.getContext('2d');
+                      if (!ctx) return;
+                      const g = ctx.createLinearGradient(0, 0, 1280, 720);
+                      g.addColorStop(0, '#0f172a'); g.addColorStop(1, '#064e3b');
+                      ctx.fillStyle = g; ctx.fillRect(0, 0, 1280, 720);
+                      ctx.fillStyle = 'rgba(255,255,255,0.08)';
+                      ctx.fillRect(60, 60, 1160, 600);
+                      ctx.fillStyle = '#ffffff';
+                      ctx.font = 'bold 64px sans-serif';
+                      ctx.textAlign = 'center';
+                      const thumbTitle = result.youtubeTitle || title;
+                      const words = thumbTitle.split(' ');
+                      let line = '';
+                      const lines: string[] = [];
+                      for (const w of words) {
+                        const t = line ? line + ' ' + w : w;
+                        if (ctx.measureText(t).width > 1100 && line) { lines.push(line); line = w; }
+                        else line = t;
+                      }
+                      if (line) lines.push(line);
+                      const startY = 360 - (lines.length - 1) * 40;
+                      lines.forEach((l, i) => ctx.fillText(l, 640, startY + i * 80));
+                      ctx.font = '28px sans-serif';
+                      ctx.fillStyle = '#34d399';
+                      ctx.fillText('AutoTube', 640, 640);
+                      const url = canvas.toDataURL('image/png');
+                      const a = document.createElement('a');
+                      a.href = url; a.download = 'thumbnail.png'; a.click();
+                    }}
+                    className="btn-ghost !py-1.5 !px-3 text-xs"
+                  >
+                    <Download className="h-3.5 w-3.5" /> Generate thumbnail
+                  </button>
+                  {applyMsg && <span className="self-center text-xs text-emerald-400">{applyMsg}</span>}
+                </div>
               </div>
             </div>
           )}

@@ -12,7 +12,7 @@ import {
   Loader2,
   AlertTriangle,
 } from 'lucide-react';
-import { loadVideos, updateVideoStatus, loadSettings, saveVideos } from '@/lib/storage';
+import { loadVideos, updateVideoStatus, loadSettings, saveVideos, trackUsage } from '@/lib/storage';
 import type { StoredVideo, VideoStatus, RenderStatus } from '@/lib/storage';
 import { parseRepo, commitFile, triggerWorkflow, listRecentRuns, getRun, renderStatusToVideoStatus } from '@/lib/github';
 import { StatusBadge } from '@/components/ui';
@@ -170,6 +170,7 @@ export function MyVideos() {
         JSON.stringify(payload, null, 2),
         `chore: update input payload for ${video.title}`,
       );
+      trackUsage('renders');
       await triggerWorkflow(
         settings.githubToken,
         repo.owner,
@@ -318,6 +319,23 @@ export function MyVideos() {
         </div>
       )}
 
+      {/* Render jobs summary */}
+      {videos.some((v) => v.renderRunId) && (
+        <div className="card p-4">
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">Render jobs</p>
+          <div className="flex flex-wrap gap-3 text-xs">
+            {(['queued', 'in_progress', 'completed', 'failed'] as const).map((s) => {
+              const n = videos.filter((v) => v.renderStatus === s).length;
+              return (
+                <span key={s} className="rounded-full border border-surface-border bg-surface-2 px-3 py-1 text-slate-300">
+                  {s}: <span className="font-semibold text-white">{n}</span>
+                </span>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Status filters */}
       <div className="flex flex-wrap items-center gap-2">
         <ListFilter className="h-4 w-4 text-slate-500" />
@@ -374,15 +392,17 @@ export function MyVideos() {
                     {v.status !== 'Uploaded' && v.status !== 'Rendered' && (
                       <button
                         className="btn-ghost !py-1.5 !px-3 text-xs hover:!text-emerald-300"
-                        disabled={renderingId === v.id || v.status === 'Failed'}
+                        disabled={renderingId === v.id}
                         onClick={() => void renderOnGitHub(v)}
                       >
                         {renderingId === v.id ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : v.status === 'Failed' ? (
+                          <CloudUpload className="h-3.5 w-3.5" />
                         ) : (
                           <CloudUpload className="h-3.5 w-3.5" />
                         )}
-                        Render on GitHub
+                        {v.status === 'Failed' ? 'Retry render' : 'Render on GitHub'}
                       </button>
                     )}
                     <button className="btn-ghost !py-1.5 !px-3 text-xs" onClick={() => downloadPayload(v)}>
@@ -431,11 +451,11 @@ export function MyVideos() {
               {v.status !== 'Uploaded' && v.status !== 'Rendered' && (
                 <button
                   className="btn-ghost !py-1.5 !px-3 text-xs hover:!text-emerald-300"
-                  disabled={renderingId === v.id || v.status === 'Failed'}
+                  disabled={renderingId === v.id}
                   onClick={() => void renderOnGitHub(v)}
                 >
                   {renderingId === v.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CloudUpload className="h-3.5 w-3.5" />}
-                  Render on GitHub
+                  {v.status === 'Failed' ? 'Retry render' : 'Render on GitHub'}
                 </button>
               )}
               <button className="btn-ghost !py-1.5 !px-3 text-xs" onClick={() => downloadPayload(v)}>

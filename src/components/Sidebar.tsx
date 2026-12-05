@@ -9,15 +9,23 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import { loadSettings } from '@/lib/storage';
 
 export type ViewId = 'dashboard' | 'create' | 'videos' | 'settings';
 
-const navItems: { id: ViewId; label: string; icon: LucideIcon }[] = [
-  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { id: 'create', label: 'Create Video', icon: Video },
-  { id: 'videos', label: 'My Videos', icon: FolderOpen },
-  { id: 'settings', label: 'Settings', icon: Settings },
-];
+const labels: Record<'en' | 'ur', Record<ViewId, string>> = {
+  en: { dashboard: 'Dashboard', create: 'Create Video', videos: 'My Videos', settings: 'Settings' },
+  ur: { dashboard: 'ڈیش بورڈ', create: 'ویڈیو بنائیں', videos: 'میری ویڈیوز', settings: 'ترتیبات' },
+};
+
+function navItems(lang: 'en' | 'ur'): { id: ViewId; label: string; icon: LucideIcon }[] {
+  return [
+    { id: 'dashboard', label: labels[lang].dashboard, icon: LayoutDashboard },
+    { id: 'create', label: labels[lang].create, icon: Video },
+    { id: 'videos', label: labels[lang].videos, icon: FolderOpen },
+    { id: 'settings', label: labels[lang].settings, icon: Settings },
+  ];
+}
 
 interface SidebarProps {
   view: ViewId;
@@ -27,6 +35,8 @@ interface SidebarProps {
 }
 
 function SidebarContent({ view, onNavigate }: Pick<SidebarProps, 'view' | 'onNavigate'>) {
+  const lang = loadSettings().language || 'en';
+  const items = navItems(lang);
   return (
     <div className="flex h-full flex-col">
       <div className="flex items-center gap-2.5 px-5 py-6">
@@ -40,7 +50,7 @@ function SidebarContent({ view, onNavigate }: Pick<SidebarProps, 'view' | 'onNav
       </div>
 
       <nav className="flex-1 space-y-1 px-3">
-        {navItems.map((item) => {
+        {items.map((item) => {
           const active = view === item.id;
           return (
             <button

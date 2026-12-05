@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { Clock, Check, Zap, AlertTriangle, Cpu, RefreshCw, Loader2, Cloud, Link2 } from 'lucide-react';
 import { parseRepo, getRepoInfo } from '@/lib/github';
 import { Toggle } from '@/components/ui';
-import { loadSettings, saveSettings, GEMINI_MODELS, EDGE_TTS_VOICES } from '@/lib/storage';
+import { loadSettings, saveSettings, GEMINI_MODELS, EDGE_TTS_VOICES, loadUsage } from '@/lib/storage';
 import type { AppSettings } from '@/lib/storage';
 
 interface FieldProps {
@@ -334,6 +334,69 @@ export function Settings() {
               {testingGh ? 'Testing...' : 'Test connection'}
             </button>
             {ghTestMsg && <p className="text-xs text-slate-400">{ghTestMsg}</p>}
+          </div>
+        </div>
+      </section>
+
+      {/* Usage meter */}
+      <section className="card p-6">
+        <div className="mb-4 flex items-center gap-3">
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-500/20 bg-emerald-500/10">
+            <Cpu className="h-[18px] w-[18px] text-emerald-400" />
+          </span>
+          <div>
+            <h2 className="text-sm font-semibold text-white">Usage meter (free tier)</h2>
+            <p className="text-xs text-slate-500">Approximate counts of calls made from this browser.</p>
+          </div>
+        </div>
+        {(() => {
+          const u = loadUsage();
+          return (
+            <div className="grid grid-cols-3 gap-3 text-center">
+              <div className="rounded-xl border border-surface-border bg-surface-2 p-3">
+                <p className="text-lg font-bold text-white">{u.gemini}</p>
+                <p className="text-[11px] text-slate-500">Gemini calls</p>
+              </div>
+              <div className="rounded-xl border border-surface-border bg-surface-2 p-3">
+                <p className="text-lg font-bold text-white">{u.pixabay}</p>
+                <p className="text-[11px] text-slate-500">Pixabay clips</p>
+              </div>
+              <div className="rounded-xl border border-surface-border bg-surface-2 p-3">
+                <p className="text-lg font-bold text-white">{u.renders}</p>
+                <p className="text-[11px] text-slate-500">Cloud renders</p>
+              </div>
+            </div>
+          );
+        })()}
+      </section>
+
+      {/* Language */}
+      <section className="card p-6">
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex gap-3">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-emerald-500/20 bg-emerald-500/10">
+              <Cpu className="h-[18px] w-[18px] text-emerald-400" />
+            </span>
+            <div>
+              <h2 className="text-sm font-semibold text-white">Interface Language</h2>
+              <p className="mt-0.5 text-xs text-slate-500">Switch navigation labels between English and Urdu.</p>
+            </div>
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => set('language', 'en')}
+              className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${settings.language === 'en' ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : 'border-surface-border text-slate-400'}`}
+            >
+              English
+            </button>
+            <button
+              type="button"
+              onClick={() => set('language', 'ur')}
+              className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${settings.language === 'ur' ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : 'border-surface-border text-slate-400'}`}
+            >
+              Urdu
+            </button>
           </div>
         </div>
       </section>

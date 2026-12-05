@@ -23,6 +23,7 @@ export interface AppSettings {
   githubToken: string;
   githubBranch: string;
   githubWorkflow: string;
+  language: 'en' | 'ur';
 }
 
 export type VideoStatus = 'Queued' | 'Pending' | 'Rendering' | 'Rendered' | 'Uploaded' | 'Failed';
@@ -88,6 +89,7 @@ const defaultSettings: AppSettings = {
   githubToken: '',
   githubBranch: 'main',
   githubWorkflow: 'run_automation.yml',
+  language: 'en',
 };
 
 // Gemini sometimes returns the script as a JSON string that wraps the real
@@ -174,4 +176,31 @@ export function addVideo(video: StoredVideo): void {
 export function updateVideoStatus(id: string, status: VideoStatus): void {
   const videos = loadVideos().map((v) => (v.id === id ? { ...v, status } : v));
   saveVideos(videos);
+}
+
+export function updateVideoClips(id: string, clips: Clip[]): void {
+  const videos = loadVideos().map((v) => (v.id === id ? { ...v, clips } : v));
+  saveVideos(videos);
+}
+
+export function updateVideoThumbnail(id: string, thumbnailUrl: string): void {
+  const videos = loadVideos().map((v) => (v.id === id ? { ...v, thumbnailUrl } : v));
+  saveVideos(videos);
+}
+
+// Lightweight usage meter (free-tier awareness)
+const USAGE_KEY = 'autotube:usage';
+export interface UsageCounts { gemini: number; pixabay: number; renders: number; }
+export function loadUsage(): UsageCounts {
+  try {
+    const raw = localStorage.getItem(USAGE_KEY);
+    if (!raw) return { gemini: 0, pixabay: 0, renders: 0 };
+    const p = JSON.parse(raw);
+    return { gemini: p.gemini ?? 0, pixabay: p.pixabay ?? 0, renders: p.renders ?? 0 };
+  } catch { return { gemini: 0, pixabay: 0, renders: 0 }; }
+}
+export function trackUsage(kind: keyof UsageCounts, n = 1): void {
+  const u = loadUsage();
+  u[kind] = (u[kind] || 0) + n;
+  localStorage.setItem(USAGE_KEY, JSON.stringify(u));
 }
