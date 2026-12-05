@@ -183,3 +183,61 @@ export function renderStatusToVideoStatus(run: WorkflowRun): { renderStatus: 'qu
   if (run.conclusion === 'success') return { renderStatus: 'completed', done: true };
   return { renderStatus: 'failed', done: true };
 }
+
+export interface RunStep {
+  name: string;
+  status: string; // queued | in_progress | completed
+  conclusion: string | null;
+}
+
+export interface RunJob {
+  id: number;
+  name: string;
+  status: string;
+  conclusion: string | null;
+  steps: RunStep[];
+}
+
+/** Fetch the jobs (and their steps) of a workflow run so progress can be shown. */
+export async function getRunJobs(
+  token: string,
+  owner: string,
+  repo: string,
+  runId: number,
+): Promise<RunJob[]> {
+  const res = await ghFetch(token, `/repos/${owner}/${repo}/actions/runs/${runId}/jobs?per_page=20`);
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Get run jobs failed (${res.status}): ${text.slice(0, 200)}`);
+  }
+  const json = await res.json();
+  const jobs = Array.isArray(json?.jobs) ? json.jobs : [];
+  return jobs.map((j: any) => ({
+    id: j.id,
+    name: j.name,
+    status: j.status,
+    conclusion: j.conclusion ?? null,
+    steps: Array.isArray(j.steps)
+      ? j.steps.map((s: any) => ({
+          name: s.name,
+          status: s.status,
+          conclusion: s.conclusion ?? null,
+        }))
+      : [],
+  }));
+}
+
+/** Percent complete from the step statuses across all jobs of a run. */
+export function computeRunProgress(jobs: RunJob[]): number | undefined {
+  let total = 0;
+  let done = 0;
+  for (const job of jobs) {
+    for (const step of job.steps) {
+      total += 1;
+      if (step.status === 'completed') done += 1;
+      else if (step.status === 'in_progress') done += 0.5;
+    }
+  }
+  if (total === 0) return undefined;
+  return Math.max(0, Math.min(100, Math.round((done / total) * 100)));
+}

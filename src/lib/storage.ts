@@ -31,6 +31,15 @@ export interface AppSettings {
   subtitleFontSize: number;
   subtitleColor: string;
   subtitlePosition: 'bottom' | 'top' | 'center';
+  // Narration delivery
+  narrationStyle: 'calm' | 'dramatic' | 'energetic';
+  speechRate: number; // percent, e.g. -8
+  speechPitch: number; // Hz offset, e.g. 0
+  // Render speed / quality tradeoff
+  renderQuality: 'fast' | 'balanced' | 'high';
+  // Channel branding burned into the video
+  watermarkEnabled: boolean;
+  watermarkText: string;
 }
 
 export type VideoStatus = 'Queued' | 'Pending' | 'Rendering' | 'Rendered' | 'Uploaded' | 'Failed';
@@ -61,6 +70,7 @@ export interface StoredVideo {
   renderConclusion?: string;
   renderStartedAt?: string;
   renderUpdatedAt?: string;
+  renderProgress?: number; // 0-100
 }
 
 const SETTINGS_KEY = 'autotube:settings';
@@ -106,6 +116,12 @@ const defaultSettings: AppSettings = {
   subtitleFontSize: 24,
   subtitleColor: '#ffffff',
   subtitlePosition: 'bottom',
+  narrationStyle: 'calm',
+  speechRate: -8,
+  speechPitch: 0,
+  renderQuality: 'balanced',
+  watermarkEnabled: false,
+  watermarkText: '',
 };
 
 // Gemini sometimes returns the script as a JSON string that wraps the real
@@ -176,6 +192,7 @@ export function loadVideos(): StoredVideo[] {
       renderConclusion: typeof v.renderConclusion === 'string' ? v.renderConclusion : undefined,
       renderStartedAt: typeof v.renderStartedAt === 'string' ? v.renderStartedAt : undefined,
       renderUpdatedAt: typeof v.renderUpdatedAt === 'string' ? v.renderUpdatedAt : undefined,
+      renderProgress: typeof v.renderProgress === 'number' ? v.renderProgress : undefined,
     })) as StoredVideo[];
   } catch {
     return [];
@@ -247,4 +264,137 @@ export function trackUsage(kind: keyof UsageCounts, n = 1): void {
   const u = loadUsage();
   u[kind] = (u[kind] || 0) + n;
   localStorage.setItem(USAGE_KEY, JSON.stringify(u));
+}
+
+// ---------------------------------------------------------------------------
+// Content calendar: plan videos ahead of time.
+// ---------------------------------------------------------------------------
+export interface ScheduledItem {
+  id: string;
+  title: string;
+  niche: string;
+  length: string;
+  aspectRatio: '16:9' | '9:16';
+  date: string; // YYYY-MM-DD
+  time: string; // HH:MM
+  notes: string;
+  done: boolean;
+  createdAt: string;
+}
+
+const SCHEDULE_KEY = 'autotube:schedule';
+
+export function loadSchedule(): ScheduledItem[] {
+  try {
+    const raw = localStorage.getItem(SCHEDULE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((s: Partial<ScheduledItem>) => ({
+      id: typeof s.id === 'string' ? s.id : `s_${Math.random().toString(36).slice(2)}`,
+      title: typeof s.title === 'string' ? s.title : '',
+      niche: typeof s.niche === 'string' ? s.niche : '',
+      length: typeof s.length === 'string' ? s.length : '5 mins',
+      aspectRatio: s.aspectRatio === '9:16' ? '9:16' : '16:9',
+      date: typeof s.date === 'string' ? s.date : new Date().toISOString().slice(0, 10),
+      time: typeof s.time === 'string' ? s.time : '09:00',
+      notes: typeof s.notes === 'string' ? s.notes : '',
+      done: s.done === true,
+      createdAt: typeof s.createdAt === 'string' ? s.createdAt : new Date().toISOString(),
+    })) as ScheduledItem[];
+  } catch {
+    return [];
+  }
+}
+
+export function saveSchedule(items: ScheduledItem[]): void {
+  localStorage.setItem(SCHEDULE_KEY, JSON.stringify(items));
+}
+
+export function addScheduledItem(item: Omit<ScheduledItem, 'id' | 'createdAt'>): ScheduledItem {
+  const items = loadSchedule();
+  const created: ScheduledItem = {
+    ...item,
+    id: `s_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    createdAt: new Date().toISOString(),
+  };
+  items.push(created);
+  saveSchedule(items);
+  return created;
+}
+
+export function updateScheduledItem(id: string, patch: Partial<ScheduledItem>): void {
+  saveSchedule(loadSchedule().map((s) => (s.id === id ? { ...s, ...patch } : s)));
+}
+
+export function deleteScheduledItem(id: string): void {
+  saveSchedule(loadSchedule().filter((s) => s.id !== id));
+}
+
+function icsEscape(text: string): string {
+  return text.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+}
+
+/** Build a calendar (.ics) file so planned uploads show up in any calendar app. */
+export function buildIcs(items: ScheduledItem[]): string {
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//AutoTube//Content Calendar//EN',
+    'CALSCALE:GREGORIAN',
+  ];
+  for (const item of items) {
+    const [hour, minute] = (item.time || '09:00').split(':').map((n) => Number.parseInt(n, 10) || 0);
+    const start = new Date(`${item.date}T00:00:00`);
+    start.setHours(hour, minute, 0, 0);
+    const end = new Date(start.getTime() + 30 * 60 * 1000);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const fmt = (d: Date) =>
+      `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}T${pad(d.getHours())}${pad(d.getMinutes())}00`;
+    lines.push(
+      'BEGIN:VEVENT',
+      `UID:${item.id}@autotube`,
+      `DTSTAMP:${stamp}`,
+      `DTSTART:${fmt(start)}`,
+      `DTEND:${fmt(end)}`,
+      `SUMMARY:${icsEscape(item.title || 'Untitled video')}`,
+      `DESCRIPTION:${icsEscape(`${item.niche}${item.notes ? ' - ' + item.notes : ''}`)}`,
+      item.done ? 'STATUS:CONFIRMED' : 'STATUS:TENTATIVE',
+      'END:VEVENT',
+    );
+  }
+  lines.push('END:VCALENDAR');
+  return lines.join('\r\n');
+}
+
+// Hand-off from the calendar to the Create Video page.
+const PREFILL_KEY = 'autotube:createPrefill';
+
+export interface CreatePrefill {
+  title: string;
+  niche: string;
+  length: string;
+  aspectRatio: '16:9' | '9:16';
+}
+
+export function setCreatePrefill(prefill: CreatePrefill): void {
+  localStorage.setItem(PREFILL_KEY, JSON.stringify(prefill));
+}
+
+export function takeCreatePrefill(): CreatePrefill | null {
+  try {
+    const raw = localStorage.getItem(PREFILL_KEY);
+    if (!raw) return null;
+    localStorage.removeItem(PREFILL_KEY);
+    const p = JSON.parse(raw) as Partial<CreatePrefill>;
+    return {
+      title: typeof p.title === 'string' ? p.title : '',
+      niche: typeof p.niche === 'string' ? p.niche : 'Islamic History',
+      length: typeof p.length === 'string' ? p.length : '5 mins',
+      aspectRatio: p.aspectRatio === '9:16' ? '9:16' : '16:9',
+    };
+  } catch {
+    return null;
+  }
 }

@@ -72,6 +72,13 @@ def target_size_for(aspect_ratio: str) -> tuple[int, int]:
 CROSSFADE_SECONDS = 1.0
 # Slightly slower narration reads better for Urdu storytelling.
 TTS_RATE = "-8%"
+TTS_PITCH = "+0Hz"
+# Encoder presets, chosen from the app's Render Quality setting.
+RENDER_PRESETS = {
+    "fast": ("veryfast", "23"),
+    "balanced": ("medium", "20"),
+    "high": ("slow", "18"),
+}
 # YouTube plays back around -14 LUFS; normalise so videos sound consistent.
 AUDIO_FILTERS = "highpass=f=80,loudnorm=I=-14:TP=-1.5:LRA=11"
 # edge-tts occasionally returns no audio (rate limit / overloaded voice).
@@ -185,15 +192,53 @@ def _write_srt(cues: list[tuple[float, float, str]], path: Path) -> Path:
     return path
 
 
-def synthesize_audio(script: str, voice: str, out_path: Path) -> tuple[Path, Path]:
+def _rate_value(value: Any, default: str = TTS_RATE) -> str:
+    """Normalise a payload speech-rate value into an edge-tts rate string."""
+    if value is None or value == "":
+        return default
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return default
+        return text if text.endswith("%") else f"{text}%"
+    try:
+        number = int(round(float(value)))
+    except (TypeError, ValueError):
+        return default
+    return f"{number:+d}%"
+
+
+def _pitch_value(value: Any, default: str = TTS_PITCH) -> str:
+    """Normalise a payload pitch value into an edge-tts pitch string."""
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    try:
+        number = int(round(float(value)))
+    except (TypeError, ValueError):
+        return default
+    return f"{number:+d}Hz"
+
+
+def render_preset_for(quality: Any) -> tuple[str, str]:
+    """Return (x264 preset, crf) for the requested render quality."""
+    return RENDER_PRESETS.get(str(quality or "").strip().lower(), RENDER_PRESETS["balanced"])
+
+
+def synthesize_audio(
+    script: str,
+    voice: str,
+    out_path: Path,
+    rate: str = TTS_RATE,
+    pitch: str = TTS_PITCH,
+) -> tuple[Path, Path]:
     """Generate the narration MP3 plus word-timed Urdu subtitles."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    log(f"Generating narration with voice {voice!r}")
+    log(f"Generating narration with voice {voice!r} (rate {rate}, pitch {pitch})")
 
     async def _stream_once() -> list[tuple[str, float, float]]:
         """One TTS attempt: stream audio to disk and collect word timings."""
         collected: list[tuple[str, float, float]] = []
-        communicate = Communicate(script, voice, rate=TTS_RATE, boundary="WordBoundary")
+        communicate = Communicate(script, voice, rate=rate, pitch=pitch, boundary="WordBoundary")
         with out_path.open("wb") as handle:
             async for chunk in communicate.stream():
                 if chunk["type"] == "audio":
@@ -365,6 +410,7 @@ def build_video(
     aspect_ratio: str = "16:9",
     music_path: Path | None = None,
     music_volume: float = 0.15,
+    quality: str = "balanced",
 ) -> Path:
     """Stitch clips to the narration length and mux the narration on top."""
     global TARGET_SIZE
@@ -423,7 +469,11 @@ def build_video(
 
         final = video.with_audio(audio_bed)
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        log(f"Writing {out_path} ({narration_length:.1f}s, {TARGET_SIZE[0]}x{TARGET_SIZE[1]})")
+        encoder_preset, encoder_crf = render_preset_for(quality)
+        log(
+            f"Writing {out_path} ({narration_length:.1f}s, {TARGET_SIZE[0]}x{TARGET_SIZE[1]}, "
+            f"preset {encoder_preset}, crf {encoder_crf})"
+        )
         final.write_videofile(
             str(out_path),
             fps=TARGET_FPS,
@@ -431,7 +481,8 @@ def build_video(
             audio_codec="aac",
             audio_bitrate="192k",
             audio_fps=48000,
-            preset="medium",
+            preset=encoder_preset,
+            ffmpeg_params=["-crf", encoder_crf],
             threads=4,
             logger=None,
         )
@@ -483,21 +534,76 @@ def _ffmpeg_binary() -> str:
         return "ffmpeg"
 
 
-def burn_subtitles(video_path: Path, srt_path: Path, font_path: Path | None, out_path: Path) -> Path:
-    """Burn the SRT subtitles into the video with ffmpeg (libass handles RTL)."""
-    if not srt_path.exists():
-        log("WARNING: no subtitle file, skipping burn-in")
+def _ass_colour(value: Any) -> str:
+    """Convert a #RRGGBB colour into ASS &HAABBGGRR form."""
+    text = str(value or "").strip().lstrip("#")
+    if len(text) != 6:
+        return "&H00FFFFFF"
+    try:
+        red, green, blue = (int(text[index : index + 2], 16) for index in (0, 2, 4))
+    except ValueError:
+        return "&H00FFFFFF"
+    return f"&H00{blue:02X}{green:02X}{red:02X}"
+
+
+def escape_drawtext_file(value: str) -> str:
+    """Escape text written to a drawtext ``textfile`` (only % needs escaping)."""
+    return str(value).replace("%", "\\%")
+
+
+def burn_subtitles(
+    video_path: Path,
+    srt_path: Path,
+    font_path: Path | None,
+    out_path: Path,
+    font_size: int = 24,
+    colour: str = "#ffffff",
+    position: str = "bottom",
+    quality: str = "balanced",
+    watermark_text: str = "",
+) -> Path:
+    """Burn the subtitles (and optional channel watermark) into the video."""
+    has_subtitles = srt_path.exists()
+    watermark_text = str(watermark_text or "").strip()
+
+    if not has_subtitles and not watermark_text:
+        log("WARNING: no subtitle file or watermark, skipping overlay pass")
         return video_path
+    if not has_subtitles:
+        log("WARNING: no subtitle file, only the watermark will be burned in")
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     work_dir = srt_path.parent
     fonts_dir = font_path.parent if font_path else work_dir
     font_name = SUBTITLE_FONT_NAME if font_path else "Sans"
-    style = (
-        f"FontName={font_name},FontSize=36,PrimaryColour=&H00FFFFFF,"
-        "OutlineColour=&H00000000,BorderStyle=1,Outline=3,Shadow=0,Alignment=2,MarginV=48"
-    )
-    filter_spec = f"subtitles={srt_path.name}:fontsdir={fonts_dir.name}:force_style='{style}'"
+
+    filters: list[str] = []
+    if has_subtitles:
+        alignment = {"top": 8, "center": 5}.get(str(position or "bottom").strip().lower(), 2)
+        margin_v = {"top": 60, "center": 0}.get(str(position or "bottom").strip().lower(), 48)
+        ass_size = max(12, int(round(float(font_size or 24) * 1.5)))
+        style = (
+            f"FontName={font_name},FontSize={ass_size},PrimaryColour={_ass_colour(colour)},"
+            "OutlineColour=&H00000000,BorderStyle=1,Outline=3,Shadow=0,"
+            f"Alignment={alignment},MarginV={margin_v}"
+        )
+        filters.append(f"subtitles={srt_path.name}:fontsdir={fonts_dir.name}:force_style='{style}'")
+
+    watermark_file = "watermark.txt"
+    if watermark_text and font_path is not None:
+        # Text goes through a textfile so quotes, commas and percentages in a
+        # channel name never break the filter graph.
+        (work_dir / watermark_file).write_text(escape_drawtext_file(watermark_text), encoding="utf-8")
+        filters.append(
+            "drawtext="
+            f"fontfile='{font_path.resolve()}':"
+            f"textfile='{watermark_file}':"
+            "fontcolor=white@0.65:fontsize=28:x=w-tw-40:y=40:"
+            "shadowcolor=black@0.55:shadowx=2:shadowy=2"
+        )
+
+    filter_spec = ",".join(filters)
+    encoder_preset, encoder_crf = render_preset_for(quality)
     command = [
         _ffmpeg_binary(),
         "-y",
@@ -508,9 +614,9 @@ def burn_subtitles(video_path: Path, srt_path: Path, font_path: Path | None, out
         "-c:v",
         "libx264",
         "-preset",
-        "medium",
+        encoder_preset,
         "-crf",
-        "20",
+        encoder_crf,
         "-pix_fmt",
         "yuv420p",
         "-c:a",
@@ -518,20 +624,20 @@ def burn_subtitles(video_path: Path, srt_path: Path, font_path: Path | None, out
         str(out_path.resolve()),
     ]
 
-    log(f"Burning Urdu subtitles into {out_path}")
+    log(f"Burning subtitles / watermark into {out_path}")
     try:
         completed = subprocess.run(command, cwd=str(work_dir), capture_output=True, text=True)
     except OSError as exc:
-        log(f"WARNING: ffmpeg not available ({exc}); keeping video without subtitles")
+        log(f"WARNING: ffmpeg not available ({exc}); keeping video without overlays")
         return video_path
 
     if completed.returncode != 0 or not out_path.exists() or out_path.stat().st_size == 0:
         detail = (completed.stderr or "").strip().splitlines()[-1:] or ["unknown ffmpeg error"]
-        log(f"WARNING: subtitle burn-in failed ({detail[0]}); keeping video without subtitles")
+        log(f"WARNING: overlay pass failed ({detail[0]}); keeping video without overlays")
         out_path.unlink(missing_ok=True)
         return video_path
 
-    log("Burned Urdu subtitles")
+    log("Burned subtitles / watermark")
     return out_path
 
 
@@ -693,8 +799,15 @@ def main(argv: list[str] | None = None) -> int:
     script = str(payload["script"])
     voice = str(payload.get("voiceId") or DEFAULT_VOICE)
     aspect_ratio = str(payload.get("aspectRatio") or "16:9")
+    quality = str(payload.get("renderQuality") or "balanced")
 
-    audio_path, srt_path = synthesize_audio(script, voice, build_dir / "narration.mp3")
+    audio_path, srt_path = synthesize_audio(
+        script,
+        voice,
+        build_dir / "narration.mp3",
+        rate=_rate_value(payload.get("speechRate")),
+        pitch=_pitch_value(payload.get("speechPitch")),
+    )
     audio_path = normalize_loudness(audio_path, build_dir / "narration_norm.mp3")
     clip_paths = download_videos([str(url) for url in payload["videoUrls"]], build_dir / "clips")
     thumbnail_path = download_thumbnail(str(payload.get("thumbnailUrl") or ""), build_dir)
@@ -717,9 +830,21 @@ def main(argv: list[str] | None = None) -> int:
         aspect_ratio=aspect_ratio,
         music_path=music_path,
         music_volume=float(payload.get("musicVolume") or 0.15),
+        quality=quality,
     )
     font_path = ensure_urdu_font(build_dir / "fonts")
-    video_path = burn_subtitles(rendered_path, srt_path, font_path, output_path)
+    watermark_text = str(payload.get("watermarkText") or "") if payload.get("watermarkEnabled") else ""
+    video_path = burn_subtitles(
+        rendered_path,
+        srt_path,
+        font_path,
+        output_path,
+        font_size=int(payload.get("subtitleFontSize") or 24),
+        colour=str(payload.get("subtitleColor") or "#ffffff"),
+        position=str(payload.get("subtitlePosition") or "bottom"),
+        quality=quality,
+        watermark_text=watermark_text,
+    )
 
     if video_path != output_path:
         log("Copying the rendered video without burned subtitles")

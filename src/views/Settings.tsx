@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { Clock, Check, Zap, AlertTriangle, Cpu, RefreshCw, Loader2, Cloud, Link2 } from 'lucide-react';
+import { Clock, Check, Zap, AlertTriangle, Cpu, RefreshCw, Loader2, Cloud, Link2, Mic, Palette } from 'lucide-react';
 import { parseRepo, getRepoInfo } from '@/lib/github';
 import { Toggle } from '@/components/ui';
 import { loadSettings, saveSettings, GEMINI_MODELS, EDGE_TTS_VOICES, loadUsage } from '@/lib/storage';
@@ -422,6 +422,123 @@ export function Settings() {
               <option value="center">Center</option>
             </select>
           </div>
+        </div>
+      </section>
+
+      {/* Narration delivery */}
+      <section className="card p-6">
+        <div className="mb-5 flex items-center gap-3">
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-500/20 bg-emerald-500/10">
+            <Mic className="h-[18px] w-[18px] text-emerald-400" />
+          </span>
+          <div>
+            <h2 className="text-sm font-semibold text-white">Narration Delivery</h2>
+            <p className="text-xs text-slate-500">How the voiceover reads: pace and tone.</p>
+          </div>
+        </div>
+        <div className="space-y-4">
+          <div>
+            <label htmlFor="narration-style" className="mb-1.5 block text-sm font-medium text-slate-300">Narration style</label>
+            <select
+              id="narration-style"
+              value={settings.narrationStyle}
+              onChange={(e) => {
+                const style = e.target.value as AppSettings['narrationStyle'];
+                const presets = {
+                  calm: { speechRate: -8, speechPitch: 0 },
+                  dramatic: { speechRate: -15, speechPitch: -20 },
+                  energetic: { speechRate: 8, speechPitch: 15 },
+                } as const;
+                setSettings((s) => ({ ...s, narrationStyle: style, ...presets[style] }));
+              }}
+              className="input-dark appearance-none"
+            >
+              <option value="calm">Calm storyteller (recommended)</option>
+              <option value="dramatic">Dramatic — slow, deep</option>
+              <option value="energetic">Energetic — fast, bright</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-slate-300">
+              Speech rate ({settings.speechRate > 0 ? '+' : ''}{settings.speechRate}%)
+            </label>
+            <input
+              type="range"
+              min={-30}
+              max={30}
+              step={1}
+              value={settings.speechRate}
+              onChange={(e) => set('speechRate', Number(e.target.value))}
+              className="w-full"
+            />
+            <p className="mt-1.5 text-xs text-slate-500">Negative is slower, positive is faster.</p>
+          </div>
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-slate-300">
+              Pitch ({settings.speechPitch > 0 ? '+' : ''}{settings.speechPitch} Hz)
+            </label>
+            <input
+              type="range"
+              min={-40}
+              max={40}
+              step={5}
+              value={settings.speechPitch}
+              onChange={(e) => set('speechPitch', Number(e.target.value))}
+              className="w-full"
+            />
+          </div>
+        </div>
+      </section>
+
+      {/* Render quality */}
+      <section className="card p-6">
+        <div className="mb-5 flex items-center gap-3">
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-500/20 bg-emerald-500/10">
+            <Cpu className="h-[18px] w-[18px] text-emerald-400" />
+          </span>
+          <div>
+            <h2 className="text-sm font-semibold text-white">Render Quality &amp; Speed</h2>
+            <p className="text-xs text-slate-500">Applied by the cloud renderer when it builds the MP4.</p>
+          </div>
+        </div>
+        <div>
+          <label htmlFor="render-quality" className="mb-1.5 block text-sm font-medium text-slate-300">Preset</label>
+          <select
+            id="render-quality"
+            value={settings.renderQuality}
+            onChange={(e) => set('renderQuality', e.target.value as AppSettings['renderQuality'])}
+            className="input-dark appearance-none"
+          >
+            <option value="fast">Fast — quickest render, larger file</option>
+            <option value="balanced">Balanced (recommended)</option>
+            <option value="high">High — best quality, slowest</option>
+          </select>
+        </div>
+      </section>
+
+      {/* Channel watermark */}
+      <section className="card p-6">
+        <div className="mb-5 flex items-center gap-3">
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-500/20 bg-emerald-500/10">
+            <Palette className="h-[18px] w-[18px] text-emerald-400" />
+          </span>
+          <div>
+            <h2 className="text-sm font-semibold text-white">Channel Watermark</h2>
+            <p className="text-xs text-slate-500">Small channel name burned into the top corner of the video.</p>
+          </div>
+        </div>
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <span className="text-sm text-slate-300">Show watermark</span>
+            <Toggle enabled={settings.watermarkEnabled} onChange={(v) => set('watermarkEnabled', v)} label="Show watermark" />
+          </div>
+          <Field
+            label="Watermark text"
+            hint="Usually your channel name, e.g. @YourChannel"
+            value={settings.watermarkText}
+            onChange={(v) => set('watermarkText', v)}
+            placeholder="@YourChannel"
+          />
         </div>
       </section>
 

@@ -7,21 +7,29 @@ import {
   Menu,
   X,
   ChevronRight,
+  CalendarDays,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { loadSettings } from '@/lib/storage';
 
-export type ViewId = 'dashboard' | 'create' | 'videos' | 'settings';
+export type ViewId = 'dashboard' | 'create' | 'schedule' | 'videos' | 'settings';
 
 const labels: Record<'en' | 'ur', Record<ViewId, string>> = {
-  en: { dashboard: 'Dashboard', create: 'Create Video', videos: 'My Videos', settings: 'Settings' },
-  ur: { dashboard: 'ڈیش بورڈ', create: 'ویڈیو بنائیں', videos: 'میری ویڈیوز', settings: 'ترتیبات' },
+  en: { dashboard: 'Dashboard', create: 'Create Video', schedule: 'Schedule', videos: 'My Videos', settings: 'Settings' },
+  ur: {
+    dashboard: 'ڈیش بورڈ',
+    create: 'ویڈیو بنائیں',
+    schedule: 'شیڈول',
+    videos: 'میری ویڈیوز',
+    settings: 'ترتیبات',
+  },
 };
 
 function navItems(lang: 'en' | 'ur'): { id: ViewId; label: string; icon: LucideIcon }[] {
   return [
     { id: 'dashboard', label: labels[lang].dashboard, icon: LayoutDashboard },
     { id: 'create', label: labels[lang].create, icon: Video },
+    { id: 'schedule', label: labels[lang].schedule, icon: CalendarDays },
     { id: 'videos', label: labels[lang].videos, icon: FolderOpen },
     { id: 'settings', label: labels[lang].settings, icon: Settings },
   ];

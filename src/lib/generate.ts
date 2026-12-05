@@ -180,10 +180,17 @@ async function fetchClips(queries: string[], pixabayKey: string): Promise<Clip[]
         const chosen = variants.medium ?? variants.small ?? null;
         if (!chosen || typeof chosen.url !== 'string') continue;
         if (!Number.isNaN(id)) seen.add(id);
+        // Poster frame: used for clip previews and as a thumbnail background.
+        const poster =
+          typeof chosen.thumbnail === 'string'
+            ? chosen.thumbnail
+            : typeof hit.thumbnail === 'string'
+              ? hit.thumbnail
+              : '';
         clips.push({
           id: Number.isNaN(id) ? Math.random() : id,
           duration: typeof hit.duration === 'number' ? hit.duration : 0,
-          image: '',
+          image: poster,
           url: chosen.url,
           quality: variants.medium ? 'medium' : 'small',
           width: chosen.width ?? 0,

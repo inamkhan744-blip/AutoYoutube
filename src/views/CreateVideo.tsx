@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import { generateScriptVideo } from '@/lib/generate';
 import type { GenerationResult } from '@/lib/generate';
-import { loadSettings, addVideo, saveSettings, EDGE_TTS_VOICES, updateVideoClips, updateVideoScript, trackUsage } from '@/lib/storage';
+import { loadSettings, addVideo, saveSettings, EDGE_TTS_VOICES, updateVideoClips, updateVideoScript, trackUsage, takeCreatePrefill } from '@/lib/storage';
 
 type Phase = 'idle' | 'script' | 'footage' | 'done' | 'error';
 
@@ -96,6 +96,16 @@ export function CreateVideo() {
   useEffect(() => {
     if (result) setOrderedClips(result.clips);
   }, [result]);
+
+  // A planned video from the Schedule page can hand its details over here.
+  useEffect(() => {
+    const prefill = takeCreatePrefill();
+    if (!prefill) return;
+    if (prefill.title) setTitle(prefill.title);
+    if (prefill.niche) setNiche(prefill.niche);
+    if (prefill.length) setLength(prefill.length);
+    setAspectRatio(prefill.aspectRatio);
+  }, []);
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {

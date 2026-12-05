@@ -3,6 +3,7 @@ import { Sidebar, MobileHeader } from '@/components/Sidebar';
 import type { ViewId } from '@/components/Sidebar';
 import { Dashboard } from '@/views/Dashboard';
 import { CreateVideo } from '@/views/CreateVideo';
+import { Schedule } from '@/views/Schedule';
 import { MyVideos } from '@/views/MyVideos';
 import { Settings } from '@/views/Settings';
 
@@ -24,6 +25,7 @@ function App() {
         <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
           {view === 'dashboard' && <Dashboard />}
           {view === 'create' && <CreateVideo />}
+          {view === 'schedule' && <Schedule onNavigate={setView} />}
           {view === 'videos' && <MyVideos />}
           {view === 'settings' && <Settings />}
         </main>

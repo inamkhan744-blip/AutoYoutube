@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { loadVideos, updateVideoStatus, loadSettings, saveVideos, trackUsage, duplicateVideo, toggleVideoFavorite, updateVideoNotes, updateVideoScript, updateVideoClips } from '@/lib/storage';
 import type { StoredVideo, VideoStatus, RenderStatus } from '@/lib/storage';
-import { parseRepo, commitFile, triggerWorkflow, listRecentRuns, getRun, renderStatusToVideoStatus } from '@/lib/github';
+import { parseRepo, commitFile, triggerWorkflow, listRecentRuns, getRun, getRunJobs, computeRunProgress, renderStatusToVideoStatus } from '@/lib/github';
 import { StatusBadge } from '@/components/ui';
 
 const filters: ('All' | VideoStatus)[] = ['All', 'Queued', 'Pending', 'Rendering', 'Rendered', 'Uploaded', 'Failed'];
@@ -176,11 +176,18 @@ export function MyVideos() {
       try {
         const run = await getRun(settings.githubToken, repo.owner, repo.repo, runId);
         const { renderStatus, done } = renderStatusToVideoStatus(run);
+        let progress: number | undefined;
+        try {
+          progress = computeRunProgress(await getRunJobs(settings.githubToken, repo.owner, repo.repo, runId));
+        } catch {
+          // progress is best-effort; never block the status update
+        }
         const patch: Partial<StoredVideo> = {
           renderStatus,
           renderConclusion: run.conclusion ?? undefined,
           renderRunUrl: run.html_url,
           renderUpdatedAt: new Date().toISOString(),
+          renderProgress: done ? 100 : progress,
         };
         if (done) {
           patch.status = run.conclusion === 'success' ? 'Rendered' : 'Failed';
@@ -239,6 +246,12 @@ export function MyVideos() {
         subtitleFontSize: s.subtitleFontSize,
         subtitleColor: s.subtitleColor,
         subtitlePosition: s.subtitlePosition,
+        speechRate: s.speechRate,
+        speechPitch: s.speechPitch,
+        narrationStyle: s.narrationStyle,
+        renderQuality: s.renderQuality,
+        watermarkEnabled: s.watermarkEnabled,
+        watermarkText: s.watermarkText,
       };
       const startedAt = new Date().toISOString();
       await commitFile(
@@ -377,6 +390,12 @@ export function MyVideos() {
       subtitleFontSize: s.subtitleFontSize,
       subtitleColor: s.subtitleColor,
       subtitlePosition: s.subtitlePosition,
+      speechRate: s.speechRate,
+      speechPitch: s.speechPitch,
+      narrationStyle: s.narrationStyle,
+      renderQuality: s.renderQuality,
+      watermarkEnabled: s.watermarkEnabled,
+      watermarkText: s.watermarkText,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -524,7 +543,17 @@ export function MyVideos() {
                 </td>
                 <td className="px-5 py-4 text-slate-400">{formatDate(v.createdAt)}</td>
                 <td className="px-5 py-4 text-slate-400">{v.duration}</td>
-                <td className="px-5 py-4"><StatusBadge status={v.status} /></td>
+                <td className="px-5 py-4">
+                  <StatusBadge status={v.status} />
+                  {v.status === 'Rendering' && typeof v.renderProgress === 'number' && (
+                    <div className="mt-1.5 w-24">
+                      <div className="h-1 overflow-hidden rounded-full bg-surface-3">
+                        <div className="h-full rounded-full bg-gradient-to-r from-sky-400 to-emerald-400" style={{ width: `${v.renderProgress}%` }} />
+                      </div>
+                      <p className="mt-1 text-[10px] text-slate-500">{v.renderProgress}%</p>
+                    </div>
+                  )}
+                </td>
                 <td className="px-5 py-4 text-right" onClick={(e) => e.stopPropagation()}>
                   <div className="flex items-center justify-end gap-2 flex-wrap">
                     <button
@@ -631,7 +660,12 @@ export function MyVideos() {
           <div key={v.id} className="card p-4 transition-all duration-200 hover:border-emerald-500/30" onClick={() => setDetailId(v.id)}>
             <div className="flex items-start justify-between gap-3">
               <p className="text-sm font-medium text-slate-100">{v.title}</p>
-              <StatusBadge status={v.status} />
+              <div className="shrink-0 text-right">
+                <StatusBadge status={v.status} />
+                {v.status === 'Rendering' && typeof v.renderProgress === 'number' && (
+                  <p className="mt-1 text-[10px] text-slate-500">{v.renderProgress}%</p>
+                )}
+              </div>
             </div>
             <p className="mt-1.5 text-xs text-slate-500">{formatDate(v.createdAt)} · {v.duration} · {v.niche}</p>
             <div
