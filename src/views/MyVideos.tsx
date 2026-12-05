@@ -567,6 +567,22 @@ export function MyVideos() {
     );
   };
 
+  const removeVideo = (video: StoredVideo) => {
+    if (!window.confirm(`Delete "${video.title}"? This cannot be undone.`)) return;
+    // Stop polling a render that no longer has a row to update.
+    if (pollTimers.current[video.id]) {
+      window.clearInterval(pollTimers.current[video.id]);
+      delete pollTimers.current[video.id];
+    }
+    if (deleteVideo(video.id)) {
+      setVideos(loadVideos());
+      if (detailId === video.id) setDetailId(null);
+      setMessage('Video deleted. Use this to free space when browser storage is full.');
+    } else {
+      setMessage('Could not delete the video - browser storage refused the write.');
+    }
+  };
+
   const detailVideo = videos.find((v) => v.id === detailId) ?? null;
 
   return (
@@ -851,15 +867,7 @@ export function MyVideos() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        if (!window.confirm(`Delete "${v.title}"? This cannot be undone.`)) return;
-                        if (deleteVideo(v.id)) {
-                          setVideos(loadVideos());
-                          setMessage('Video deleted. You can free space this way when storage is full.');
-                        } else {
-                          setMessage('Could not delete the video - browser storage refused the write.');
-                        }
-                      }}
+                      onClick={() => removeVideo(v)}
                       className="btn-ghost !py-1.5 !px-2 text-xs hover:!text-rose-300"
                       title="Delete video"
                     >
@@ -942,15 +950,7 @@ export function MyVideos() {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  if (!window.confirm(`Delete "${v.title}"? This cannot be undone.`)) return;
-                  if (deleteVideo(v.id)) {
-                    setVideos(loadVideos());
-                    setMessage('Video deleted.');
-                  } else {
-                    setMessage('Could not delete the video - browser storage refused the write.');
-                  }
-                }}
+                onClick={() => removeVideo(v)}
                 className="btn-ghost !py-1.5 !px-2 text-xs hover:!text-rose-300"
                 aria-label="Delete video"
               >

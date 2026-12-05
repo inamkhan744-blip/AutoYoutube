@@ -1,7 +1,8 @@
 {
-  "name": "vite-react-typescript-starter",
+  "name": "autotube",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
+  "description": "AutoTube - free AI video studio for faceless Urdu YouTube channels",
   "type": "module",
   "scripts": {
     "dev": "vite",

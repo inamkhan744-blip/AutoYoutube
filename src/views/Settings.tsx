@@ -297,6 +297,12 @@ export function Settings() {
               The cloud renderer uses this when it uploads the finished video. Leave it Public to publish automatically.
             </p>
           </div>
+          <p className="rounded-lg border border-surface-border bg-surface-2 p-3 text-xs leading-relaxed text-slate-400">
+            For YouTube uploads add two repository secrets under Settings → Secrets and variables → Actions:{' '}
+            <span className="font-mono text-slate-300">YOUTUBE_CLIENT_SECRETS</span> (contents of client_secrets.json) and{' '}
+            <span className="font-mono text-slate-300">YOUTUBE_TOKEN_PICKLE_B64</span> (base64 of token.pickle from one local run,
+            refreshed whenever your OAuth token expires). Without them the render still finishes and is saved as an artifact.
+          </p>
           <div className="flex items-center gap-3">
             <button
               type="button"

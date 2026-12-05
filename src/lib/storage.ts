@@ -14,11 +14,6 @@ export interface AppSettings {
   pexelsKey: string;
   geminiModel: string;
   voice: string;
-  youtubeClientId: string;
-  youtubeClientSecret: string;
-  autoUpload: boolean;
-  scheduleEnabled: boolean;
-  scheduleTime: string;
   // Privacy of the YouTube upload (read by the cloud renderer).
   privacy: 'public' | 'unlisted' | 'private';
   // GitHub Actions cloud render (free runners)
@@ -232,11 +227,6 @@ const defaultSettings: AppSettings = {
   pexelsKey: '',
   geminiModel: 'gemini-2.0-flash',
   voice: DEFAULT_VOICE,
-  youtubeClientId: '',
-  youtubeClientSecret: '',
-  autoUpload: true,
-  scheduleEnabled: false,
-  scheduleTime: '09:00',
   privacy: 'public',
   githubRepo: '',
   githubToken: '',

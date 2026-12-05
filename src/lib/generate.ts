@@ -109,6 +109,8 @@ export async function generateScriptVideo(opts: {
     'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(geminiModel) + ':generateContent?key=' + encodeURIComponent(geminiKey),
     {
       method: 'POST',
+      // A hung request would leave the UI spinning forever.
+      signal: AbortSignal.timeout(120_000),
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         contents: [
@@ -222,6 +224,7 @@ async function fetchPixabayClips(queries: string[], pixabayKey: string, limit: n
     try {
       const res = await fetch(
         'https://pixabay.com/api/videos/?key=' + encodeURIComponent(pixabayKey) + '&q=' + encodeURIComponent(q) + '&per_page=5&safesearch=true',
+        { signal: AbortSignal.timeout(20_000) },
       );
       if (!res.ok) continue;
       const json = await res.json();
@@ -290,7 +293,7 @@ async function fetchPexelsClips(
           '&per_page=4&orientation=' +
           orientation +
           '&size=medium',
-        { headers: { Authorization: pexelsKey } },
+        { headers: { Authorization: pexelsKey }, signal: AbortSignal.timeout(20_000) },
       );
       if (!res.ok) continue;
       const json = await res.json();
