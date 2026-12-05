@@ -39,12 +39,20 @@ import {
   updateVideoClips,
   updateVideoScript,
   updateVideoVisualStyle,
+  updateVideoThumbnail,
   trackUsage,
   takeCreatePrefill,
   VISUAL_STYLES,
   DEFAULT_VISUAL_STYLE,
 } from '@/lib/storage';
 import type { VisualStyle } from '@/lib/storage';
+import {
+  buildThumbnail,
+  downloadThumbnail,
+  backgroundForStyle,
+  THUMB_TEMPLATES,
+} from '@/lib/thumbnail';
+import type { ThumbTemplate } from '@/lib/thumbnail';
 
 type Phase = 'idle' | 'script' | 'footage' | 'done' | 'error';
 
@@ -96,6 +104,9 @@ export function CreateVideo() {
   const [length, setLength] = useState('5 mins');
   const [aspectRatio, setAspectRatio] = useState<'16:9' | '9:16'>('16:9');
   const [visualStyle, setVisualStyle] = useState<VisualStyle>(DEFAULT_VISUAL_STYLE);
+  const [thumbTemplate, setThumbTemplate] = useState<ThumbTemplate>('banner');
+  const [thumbPreview, setThumbPreview] = useState('');
+  const [thumbBusy, setThumbBusy] = useState(false);
   const [template, setTemplate] = useState('');
   const [voice, setVoice] = useState(() => loadSettings().voice);
   const [niche, setNiche] = useState('Islamic History');
@@ -205,9 +216,36 @@ export function CreateVideo() {
       setSavedVideoId(newId);
       trackUsage('gemini');
       trackUsage('pixabay', res.clips.length || 1);
+      // Every video gets a bold channel-style thumbnail straight away.
+      void makeThumbnail(newId, res.youtubeTitle || title.trim(), thumbTemplate);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
       setPhase('error');
+    }
+  };
+
+  const makeThumbnail = async (videoId: string | null, titleText: string, template: ThumbTemplate) => {
+    setThumbBusy(true);
+    try {
+      const dataUrl = await buildThumbnail({
+        title: titleText,
+        badge: niche,
+        template,
+        background: backgroundForStyle(visualStyle),
+      });
+      setThumbPreview(dataUrl);
+      if (videoId) {
+        try {
+          updateVideoThumbnail(videoId, dataUrl);
+        } catch {
+          setApplyMsg('Thumbnail built, but browser storage is full - download it instead.');
+        }
+      }
+    } catch {
+      setApplyMsg('Could not build the thumbnail in this browser.');
+      window.setTimeout(() => setApplyMsg(''), 3000);
+    } finally {
+      setThumbBusy(false);
     }
   };
 
@@ -693,44 +731,92 @@ export function CreateVideo() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      const canvas = document.createElement('canvas');
-                      canvas.width = 1280; canvas.height = 720;
-                      const ctx = canvas.getContext('2d');
-                      if (!ctx) return;
-                      const g = ctx.createLinearGradient(0, 0, 1280, 720);
-                      g.addColorStop(0, '#0f172a'); g.addColorStop(1, '#064e3b');
-                      ctx.fillStyle = g; ctx.fillRect(0, 0, 1280, 720);
-                      ctx.fillStyle = 'rgba(255,255,255,0.08)';
-                      ctx.fillRect(60, 60, 1160, 600);
-                      ctx.fillStyle = '#ffffff';
-                      ctx.font = 'bold 64px sans-serif';
-                      ctx.textAlign = 'center';
-                      const thumbTitle = result.youtubeTitle || title;
-                      const words = thumbTitle.split(' ');
-                      let line = '';
-                      const lines: string[] = [];
-                      for (const w of words) {
-                        const t = line ? line + ' ' + w : w;
-                        if (ctx.measureText(t).width > 1100 && line) { lines.push(line); line = w; }
-                        else line = t;
-                      }
-                      if (line) lines.push(line);
-                      const startY = 360 - (lines.length - 1) * 40;
-                      lines.forEach((l, i) => ctx.fillText(l, 640, startY + i * 80));
-                      ctx.font = '28px sans-serif';
-                      ctx.fillStyle = '#34d399';
-                      ctx.fillText('AutoTube', 640, 640);
-                      const url = canvas.toDataURL('image/png');
-                      const a = document.createElement('a');
-                      a.href = url; a.download = 'thumbnail.png'; a.click();
-                    }}
-                    className="btn-ghost !py-1.5 !px-3 text-xs"
+                    disabled={thumbBusy}
+                    onClick={() =>
+                      void makeThumbnail(
+                        savedVideoId,
+                        editTitle.trim() || result.youtubeTitle || title,
+                        thumbTemplate,
+                      )
+                    }
+                    className="btn-ghost !py-1.5 !px-3 text-xs disabled:opacity-50"
                   >
-                    <Download className="h-3.5 w-3.5" /> Generate thumbnail
+                    {thumbBusy ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Wand2 className="h-3.5 w-3.5" />
+                    )}
+                    {thumbBusy ? 'Building thumbnail…' : 'Generate thumbnail'}
                   </button>
                   {applyMsg && <span className="self-center text-xs text-emerald-400">{applyMsg}</span>}
                 </div>
+
+              {/* Thumbnail studio */}
+              <div>
+                <p className="mb-2 inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  <Camera className="h-3.5 w-3.5 text-emerald-400" /> Thumbnail Studio
+                  <span className="rounded-full bg-surface-3 px-2 py-0.5 text-[10px] font-medium normal-case text-slate-400">
+                    1280x720
+                  </span>
+                </p>
+                <div className="rounded-xl border border-surface-border bg-surface-2 p-4">
+                  <div className="flex flex-wrap gap-1.5">
+                    {THUMB_TEMPLATES.map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        title={t.blurb}
+                        disabled={thumbBusy}
+                        onClick={() => {
+                          setThumbTemplate(t.id);
+                          void makeThumbnail(savedVideoId, editTitle.trim() || result.youtubeTitle || title, t.id);
+                        }}
+                        className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-all ${
+                          thumbTemplate === t.id
+                            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                            : 'border-surface-border bg-surface-1 text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+                  {thumbPreview ? (
+                    <img
+                      src={thumbPreview}
+                      alt="Generated thumbnail preview"
+                      className="mt-3 w-full rounded-lg border border-surface-border"
+                    />
+                  ) : (
+                    <div className="mt-3 flex h-32 items-center justify-center rounded-lg border border-dashed border-surface-border text-xs text-slate-500">
+                      Thumbnail auto-generates after a video is created.
+                    </div>
+                  )}
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => downloadThumbnail(thumbPreview, editTitle.trim() || title || 'thumbnail')}
+                      disabled={!thumbPreview}
+                      className="btn-ghost !py-1.5 !px-3 text-xs disabled:opacity-40"
+                    >
+                      <Download className="h-3.5 w-3.5" /> Download JPG
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!thumbPreview || !savedVideoId}
+                      onClick={() => {
+                        if (!savedVideoId || !thumbPreview) return;
+                        updateVideoThumbnail(savedVideoId, thumbPreview);
+                        setApplyMsg('Thumbnail saved to the video.');
+                        window.setTimeout(() => setApplyMsg(''), 2500);
+                      }}
+                      className="btn-ghost !py-1.5 !px-3 text-xs disabled:opacity-40"
+                    >
+                      <Check className="h-3.5 w-3.5" /> Save to video
+                    </button>
+                  </div>
+                </div>
+              </div>
               </div>
             </div>
           )}

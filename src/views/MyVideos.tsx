@@ -19,11 +19,15 @@ import {
   Square,
   ArrowUpDown,
   Copy as CopyIcon,
+  Image as ImageIcon,
+  Wand2,
 } from 'lucide-react';
-import { loadVideos, updateVideoStatus, loadSettings, saveVideos, trackUsage, duplicateVideo, toggleVideoFavorite, updateVideoNotes, updateVideoScript, updateVideoClips } from '@/lib/storage';
+import { loadVideos, updateVideoStatus, loadSettings, saveVideos, trackUsage, duplicateVideo, toggleVideoFavorite, updateVideoNotes, updateVideoScript, updateVideoClips, updateVideoThumbnail } from '@/lib/storage';
 import type { StoredVideo, VideoStatus, RenderStatus } from '@/lib/storage';
 import { parseRepo, commitFile, triggerWorkflow, listRecentRuns, getRun, getRunJobs, computeRunProgress, renderStatusToVideoStatus } from '@/lib/github';
 import { StatusBadge } from '@/components/ui';
+import { buildThumbnail, downloadThumbnail, backgroundForStyle, THUMB_TEMPLATES } from '@/lib/thumbnail';
+import type { ThumbTemplate } from '@/lib/thumbnail';
 
 const filters: ('All' | VideoStatus)[] = ['All', 'Queued', 'Pending', 'Rendering', 'Rendered', 'Uploaded', 'Failed'];
 
@@ -55,6 +59,14 @@ function VideoDetail({ video, onClose }: { video: StoredVideo; onClose: () => vo
           </div>
           <button onClick={onClose} className="btn-ghost !px-2 !py-1 text-xs">Close</button>
         </div>
+
+        {video.thumbnailUrl && (
+          <img
+            src={video.thumbnailUrl}
+            alt="Video thumbnail"
+            className="mb-4 w-full rounded-xl border border-surface-border"
+          />
+        )}
 
         <p className="mb-2 inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
           <FileText className="h-3.5 w-3.5 text-emerald-400" /> Script
@@ -159,6 +171,10 @@ export function MyVideos() {
   const [editDesc, setEditDesc] = useState('');
   const [editTags, setEditTags] = useState('');
   const [notesDraft, setNotesDraft] = useState('');
+  const [thumbVideoId, setThumbVideoId] = useState<string | null>(null);
+  const [thumbTemplate, setThumbTemplate] = useState<ThumbTemplate>('banner');
+  const [thumbPreview, setThumbPreview] = useState('');
+  const [thumbBusy, setThumbBusy] = useState(false);
   const messageTimer = useRef<number | undefined>(undefined);
   const pollTimers = useRef<Record<string, number>>({});
 
@@ -410,6 +426,64 @@ export function MyVideos() {
     URL.revokeObjectURL(url);
   };
 
+  const buildThumb = async (video: StoredVideo, template: ThumbTemplate) => {
+    setThumbBusy(true);
+    try {
+      const dataUrl = await buildThumbnail({
+        title: video.youtubeTitle || video.title,
+        badge: video.niche,
+        template,
+        background: backgroundForStyle(video.visualStyle),
+      });
+      setThumbPreview(dataUrl);
+      try {
+        updateVideoThumbnail(video.id, dataUrl);
+        setVideos(loadVideos());
+      } catch {
+        setMessage('Thumbnail built, but browser storage is full - use Download JPG instead.');
+      }
+    } catch {
+      setMessage('Could not build the thumbnail in this browser.');
+    } finally {
+      setThumbBusy(false);
+    }
+  };
+
+  const openThumbnailEditor = (video: StoredVideo) => {
+    setThumbVideoId(video.id);
+    setThumbTemplate('banner');
+    setThumbPreview(video.thumbnailUrl?.startsWith('data:') ? video.thumbnailUrl : '');
+    void buildThumb(video, 'banner');
+  };
+
+  const fillMissingThumbnails = async () => {
+    const missing = videos.filter((v) => !v.thumbnailUrl);
+    if (missing.length === 0) {
+      setMessage('Every video already has a thumbnail.');
+      return;
+    }
+    for (const v of missing) {
+      try {
+        const dataUrl = await buildThumbnail({
+          title: v.youtubeTitle || v.title,
+          badge: v.niche,
+          template: 'banner',
+          background: backgroundForStyle(v.visualStyle),
+        });
+        try {
+          updateVideoThumbnail(v.id, dataUrl);
+        } catch {
+          // storage full: stop trying the rest
+          break;
+        }
+      } catch {
+        // skip this one and continue
+      }
+    }
+    setVideos(loadVideos());
+    setMessage(`Generated thumbnails for ${missing.length} video(s).`);
+  };
+
   const detailVideo = videos.find((v) => v.id === detailId) ?? null;
 
   return (
@@ -419,15 +493,20 @@ export function MyVideos() {
           <h1 className="text-2xl font-bold tracking-tight text-white">My Videos</h1>
           <p className="mt-1 text-sm text-slate-400">{filtered.length} of {videos.length} videos</p>
         </div>
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search videos..."
-            className="input-dark !pl-9 sm:w-56"
-          />
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" onClick={() => void fillMissingThumbnails()} className="btn-ghost !py-2 !px-3 text-xs">
+            <ImageIcon className="h-3.5 w-3.5" /> Auto thumbnails
+          </button>
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search videos..."
+              className="input-dark !pl-9 sm:w-56"
+            />
+          </div>
         </div>
       </div>
 
@@ -539,9 +618,24 @@ export function MyVideos() {
                     {selected.has(v.id) ? <CheckSquare className="h-4 w-4 text-emerald-400" /> : <Square className="h-4 w-4" />}
                   </button>
                 </td>
-                <td className="max-w-[280px] px-5 py-4">
-                  <p className="truncate font-medium text-slate-100">{v.title}</p>
-                  <p className="mt-0.5 text-xs text-slate-500">{v.niche}</p>
+                <td className="max-w-[320px] px-5 py-4">
+                  <div className="flex items-center gap-3">
+                    {v.thumbnailUrl ? (
+                      <img
+                        src={v.thumbnailUrl}
+                        alt=""
+                        className="h-10 w-16 shrink-0 rounded-md border border-surface-border object-cover"
+                      />
+                    ) : (
+                      <span className="flex h-10 w-16 shrink-0 items-center justify-center rounded-md border border-dashed border-surface-border text-slate-600">
+                        <ImageIcon className="h-4 w-4" />
+                      </span>
+                    )}
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-slate-100">{v.title}</p>
+                      <p className="mt-0.5 text-xs text-slate-500">{v.niche}</p>
+                    </div>
+                  </div>
                 </td>
                 <td className="px-5 py-4 text-slate-400">{formatDate(v.createdAt)}</td>
                 <td className="px-5 py-4 text-slate-400">{v.duration}</td>
@@ -558,6 +652,14 @@ export function MyVideos() {
                 </td>
                 <td className="px-5 py-4 text-right" onClick={(e) => e.stopPropagation()}>
                   <div className="flex items-center justify-end gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => openThumbnailEditor(v)}
+                      className="btn-ghost !py-1.5 !px-2 text-xs"
+                      title="Edit thumbnail"
+                    >
+                      <ImageIcon className="h-3.5 w-3.5" />
+                    </button>
                     <button
                       type="button"
                       onClick={() => { toggleVideoFavorite(v.id); setVideos(loadVideos()); }}
@@ -669,6 +771,13 @@ export function MyVideos() {
                 )}
               </div>
             </div>
+            {v.thumbnailUrl && (
+              <img
+                src={v.thumbnailUrl}
+                alt=""
+                className="mt-3 w-full rounded-lg border border-surface-border object-cover"
+              />
+            )}
             <p className="mt-1.5 text-xs text-slate-500">{formatDate(v.createdAt)} · {v.duration} · {v.niche}</p>
             <div
               className="mt-3 flex flex-wrap justify-end gap-2 border-t border-surface-border pt-3"
@@ -713,6 +822,97 @@ export function MyVideos() {
       </div>
 
       {detailVideo && <VideoDetail video={detailVideo} onClose={() => setDetailId(null)} />}
+
+      {/* Thumbnail editor */}
+      {thumbVideoId && (() => {
+        const v = videos.find((x) => x.id === thumbVideoId);
+        if (!v) return null;
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <div className="absolute inset-0 bg-black/75 backdrop-blur-sm" onClick={() => setThumbVideoId(null)} />
+            <div className="card relative z-10 max-h-[90vh] w-full max-w-2xl overflow-y-auto bg-surface-1 p-6">
+              <div className="mb-4 flex items-start justify-between gap-4">
+                <div>
+                  <h3 className="text-lg font-bold text-white">Thumbnail</h3>
+                  <p className="mt-0.5 truncate text-xs text-slate-500">{v.youtubeTitle || v.title}</p>
+                </div>
+                <button onClick={() => setThumbVideoId(null)} className="btn-ghost !px-2 !py-1 text-xs">Close</button>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {THUMB_TEMPLATES.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    title={t.blurb}
+                    disabled={thumbBusy}
+                    onClick={() => {
+                      setThumbTemplate(t.id);
+                      void buildThumb(v, t.id);
+                    }}
+                    className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-all ${
+                      thumbTemplate === t.id
+                        ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                        : 'border-surface-border bg-surface-1 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="relative mt-4">
+                {thumbPreview ? (
+                  <img src={thumbPreview} alt="Thumbnail preview" className="w-full rounded-xl border border-surface-border" />
+                ) : (
+                  <div className="flex h-40 items-center justify-center rounded-xl border border-dashed border-surface-border text-xs text-slate-500">
+                    {thumbBusy ? 'Building thumbnail...' : 'No thumbnail yet'}
+                  </div>
+                )}
+                {thumbBusy && thumbPreview && (
+                  <div className="absolute inset-0 flex items-center justify-center rounded-xl bg-black/40">
+                    <Loader2 className="h-6 w-6 animate-spin text-white" />
+                  </div>
+                )}
+              </div>
+
+              <div className="mt-4 flex flex-wrap justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={!thumbPreview}
+                  onClick={() => downloadThumbnail(thumbPreview, v.youtubeTitle || v.title)
+                  }
+                  className="btn-ghost !py-1.5 !px-3 text-xs disabled:opacity-40"
+                >
+                  <Download className="h-3.5 w-3.5" /> Download JPG
+                </button>
+                <button
+                  type="button"
+                  disabled={thumbBusy}
+                  onClick={() => void buildThumb(v, thumbTemplate)}
+                  className="btn-ghost !py-1.5 !px-3 text-xs disabled:opacity-40"
+                >
+                  {thumbBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />}
+                  Regenerate
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (thumbPreview) updateVideoThumbnail(v.id, thumbPreview);
+                    setThumbVideoId(null);
+                  }}
+                  className="btn-primary !py-1.5 !px-3 text-xs"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" /> Save thumbnail
+                </button>
+              </div>
+              <p className="mt-3 text-[11px] text-slate-500">
+                Saved thumbnails are sent with the render, so the YouTube upload uses them automatically.
+              </p>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Preview player */}
       {previewId && (() => {

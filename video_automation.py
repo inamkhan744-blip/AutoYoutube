@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import json
 import os
 import pickle
@@ -700,6 +701,20 @@ def download_thumbnail(url: str, directory: Path) -> Path | None:
     """Download the thumbnail image when one is supplied."""
     if not url:
         return None
+
+    # Thumbnails generated in the browser arrive as a base64 data URL.
+    if url.startswith("data:"):
+        try:
+            header, _, payload = url.partition(",")
+            suffix = ".png" if "png" in header.lower() else ".jpg"
+            dest = directory / f"thumbnail{suffix}"
+            directory.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(base64.b64decode(payload))
+            log(f"Saved generated thumbnail to {dest}")
+            return dest
+        except (ValueError, OSError) as exc:
+            log(f"WARNING: thumbnail data URL could not be decoded ({exc})")
+            return None
 
     suffix = Path(urlparse(url).path).suffix
     if suffix.lower() not in {".jpg", ".jpeg", ".png", ".webp"}:
