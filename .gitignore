@@ -30,3 +30,11 @@ build/
 output/
 client_secrets.json
 token.pickle
+upload_result.json
+
+# Bolt.new workspace metadata and the unused Supabase folder stay local only.
+.bolt/
+supabase/
+
+# Screenshots and scratch files from agent sessions
+artifacts/

@@ -13,7 +13,8 @@ on:
         type: string
 
 permissions:
-  contents: read
+  # write is needed for the upload-result commit below.
+  contents: write
 
 concurrency:
   group: video-automation
@@ -84,6 +85,28 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           POLLINATIONS_TOKEN: ${{ secrets.POLLINATIONS_TOKEN }}
         run: python video_automation.py --input "$INPUT_FILE" --output "$OUTPUT_FILE"
+
+      # The app polls upload_results/<payload-name>.json to mark a video as
+      # Uploaded and to show its YouTube link. Without an upload, no file is
+      # written and the app keeps the Rendered status.
+      - name: Record upload result
+        if: always()
+        env:
+          INPUT_FILE: ${{ inputs.payload || 'input.json' }}
+        run: |
+          if [ -f upload_result.json ]; then
+            mkdir -p upload_results
+            name="$(basename "${INPUT_FILE:-input.json}" .json)"
+            cp upload_result.json "upload_results/${name}.json"
+            git config user.name "AutoTube Bot"
+            git config user.email "actions@users.noreply.github.com"
+            git add upload_results
+            if git commit -m "chore: record YouTube upload for ${name}"; then
+              # The app may have committed another payload while this job ran.
+              git pull --rebase origin "${GITHUB_REF_NAME}" || true
+              git push origin "HEAD:${GITHUB_REF_NAME}" || echo "WARNING: could not push the upload result"
+            fi
+          fi
 
       - name: Upload rendered video artifact
         if: always()

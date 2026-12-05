@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 import { loadVideos, loadSettings, saveVideos, trackUsage, duplicateVideo, toggleVideoFavorite, updateVideoNotes, updateVideoScript, updateVideoThumbnail } from '@/lib/storage';
 import type { StoredVideo, VideoStatus } from '@/lib/storage';
-import { parseRepo, commitFile, triggerWorkflow, listRecentRuns, getRun, getRunJobs, computeRunProgress, renderStatusToVideoStatus } from '@/lib/github';
+import { parseRepo, commitFile, triggerWorkflow, listRecentRuns, getRun, getRunJobs, computeRunProgress, renderStatusToVideoStatus, getFileText } from '@/lib/github';
 import { StatusBadge } from '@/components/ui';
 import { buildThumbnail, downloadThumbnail, pickBackground, THUMB_TEMPLATES } from '@/lib/thumbnail';
 import type { ThumbTemplate } from '@/lib/thumbnail';
@@ -66,6 +66,17 @@ function VideoDetail({ video, onClose }: { video: StoredVideo; onClose: () => vo
             alt="Video thumbnail"
             className="mb-4 w-full rounded-xl border border-surface-border"
           />
+        )}
+
+        {video.youtubeUrl && (
+          <a
+            href={video.youtubeUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mb-4 inline-flex items-center gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-300 hover:bg-emerald-500/15"
+          >
+            <ExternalLink className="h-3.5 w-3.5" /> Watch on YouTube
+          </a>
         )}
 
         <p className="mb-2 inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
@@ -211,6 +222,31 @@ export function MyVideos() {
         } else {
           patch.status = 'Rendering';
         }
+        // The workflow commits the YouTube upload result, so a finished run can
+        // mark the video Uploaded and link to it.
+        if (done && run.conclusion === 'success') {
+          try {
+            const raw = await getFileText(
+              settings.githubToken,
+              repo.owner,
+              repo.repo,
+              settings.githubBranch || 'main',
+              `upload_results/${videoId}.json`,
+            );
+            if (raw) {
+              const result = JSON.parse(raw) as { videoId?: unknown; url?: unknown };
+              if (typeof result.videoId === 'string' && result.videoId) {
+                patch.status = 'Uploaded';
+                patch.youtubeUrl =
+                  typeof result.url === 'string' && result.url
+                    ? result.url
+                    : `https://youtu.be/${result.videoId}`;
+              }
+            }
+          } catch {
+            // No upload report available; keep the Rendered status.
+          }
+        }
         patchVideo(videoId, patch);
         if (done) {
           if (pollTimers.current[videoId]) {
@@ -219,9 +255,11 @@ export function MyVideos() {
           }
           setRenderingId(null);
           setMessage(
-            run.conclusion === 'success'
-              ? 'Cloud render finished. Open the run link to download the video (artifact) and check the YouTube upload.'
-              : `Cloud render finished with conclusion: ${run.conclusion ?? 'unknown'}.`,
+            patch.status === 'Uploaded'
+              ? `Uploaded to YouTube: ${patch.youtubeUrl}`
+              : run.conclusion === 'success'
+                ? 'Cloud render finished. Open the run link to download the video (artifact) - no upload was reported.'
+                : `Cloud render finished with conclusion: ${run.conclusion ?? 'unknown'}.`,
           );
           window.clearTimeout(messageTimer.current);
           messageTimer.current = window.setTimeout(() => setMessage(''), 8000);
@@ -747,6 +785,17 @@ export function MyVideos() {
                     >
                       <CopyIcon className="h-3.5 w-3.5" />
                     </button>
+                    {v.youtubeUrl && (
+                      <a
+                        href={v.youtubeUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn-ghost !py-1.5 !px-3 text-xs hover:!text-emerald-300"
+                        title="Open the uploaded video on YouTube"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" /> YouTube
+                      </a>
+                    )}
                     {v.renderRunUrl && (
                       <a
                         href={v.renderRunUrl}
@@ -829,6 +878,16 @@ export function MyVideos() {
               className="mt-3 flex flex-wrap justify-end gap-2 border-t border-surface-border pt-3"
               onClick={(e) => e.stopPropagation()}
             >
+              {v.youtubeUrl && (
+                <a
+                  href={v.youtubeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-ghost !py-1.5 !px-3 text-xs hover:!text-emerald-300"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" /> YouTube
+                </a>
+              )}
               {v.renderRunUrl && (
                 <a
                   href={v.renderRunUrl}

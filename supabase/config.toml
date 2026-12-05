@@ -1,4 +1,0 @@
-# Supabase configuration for edge functions
-
-[functions.generate-script]
-verify_jwt = true

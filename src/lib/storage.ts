@@ -198,6 +198,8 @@ export interface StoredVideo {
   renderStartedAt?: string;
   renderUpdatedAt?: string;
   renderProgress?: number; // 0-100
+  // Set when the cloud renderer reports a successful YouTube upload.
+  youtubeUrl?: string;
 }
 
 const VIDEO_STATUSES: VideoStatus[] = ['Queued', 'Pending', 'Rendering', 'Rendered', 'Uploaded', 'Failed'];
@@ -343,6 +345,7 @@ export function loadVideos(): StoredVideo[] {
       renderStartedAt: typeof v.renderStartedAt === 'string' ? v.renderStartedAt : undefined,
       renderUpdatedAt: typeof v.renderUpdatedAt === 'string' ? v.renderUpdatedAt : undefined,
       renderProgress: typeof v.renderProgress === 'number' ? v.renderProgress : undefined,
+      youtubeUrl: typeof v.youtubeUrl === 'string' ? v.youtubeUrl : undefined,
     })) as StoredVideo[];
   } catch {
     return [];

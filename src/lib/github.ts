@@ -132,6 +132,38 @@ export async function commitFile(
   throw new Error('GitHub commit failed: the file kept changing, please try again.');
 }
 
+function b64DecodeUtf8(base64: string): string {
+  const binary = atob(base64.replace(/\s/g, ''));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+/** Read a small text file from the repo, or null when it does not exist. */
+export async function getFileText(
+  token: string,
+  owner: string,
+  repo: string,
+  branch: string,
+  path: string,
+): Promise<string | null> {
+  const res = await ghFetch(
+    token,
+    `/repos/${owner}/${repo}/contents/${encodeURIComponent(path).replace(/%2F/g, '/')}?ref=${encodeURIComponent(branch)}`,
+    { method: 'GET' },
+  );
+  if (!res.ok) return null;
+  const json = (await res.json().catch(() => null)) as
+    | { type?: string; content?: string; encoding?: string }
+    | null;
+  if (!json || json.type !== 'file' || typeof json.content !== 'string') return null;
+  try {
+    return b64DecodeUtf8(json.content);
+  } catch {
+    return null;
+  }
+}
+
 export async function triggerWorkflow(
   token: string,
   owner: string,

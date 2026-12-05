@@ -1181,6 +1181,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Upload privacy; the payload's privacy field wins, then this flag, then private.",
     )
     parser.add_argument("--skip-upload", action="store_true", help="Only render the video")
+    parser.add_argument(
+        "--result",
+        default=os.getenv("UPLOAD_RESULT_FILE", "upload_result.json"),
+        help="Where to write the upload result JSON",
+    )
     return parser.parse_args(argv)
 
 
@@ -1299,6 +1304,28 @@ def main(argv: list[str] | None = None) -> int:
         log(f"WARNING: {exc}")
         log("Video rendered but not uploaded.")
         return 1
+
+    # Record the upload so the app can see it: the workflow commits this file.
+    try:
+        result_path = Path(args.result)
+        result_path.parent.mkdir(parents=True, exist_ok=True)
+        result_path.write_text(
+            json.dumps(
+                {
+                    "videoId": video_id,
+                    "url": f"https://youtu.be/{video_id}",
+                    "privacy": privacy,
+                    "title": str(payload.get("title") or ""),
+                    "uploadedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        log(f"Wrote upload result to {result_path}")
+    except OSError as exc:
+        log(f"WARNING: could not write the upload result ({exc})")
 
     log(f"Uploaded: https://youtu.be/{video_id}")
     return 0
