@@ -229,11 +229,27 @@ export function CreateVideo() {
               </button>
             </div>
             <div>
-              <label htmlFor="niche" className="mb-1.5 block text-sm font-medium text-slate-300">Video Niche</label>
-              <select id="niche" value={niche} onChange={(e) => setNiche(e.target.value)} className="input-dark appearance-none">
-                <option>Islamic History</option>
-                <option>Moral Stories</option>
-              </select>
+              <label htmlFor="niche" className="mb-1.5 block text-sm font-medium text-slate-300">Video Niche (any topic)</label>
+              <input
+                id="niche"
+                list="niche-options"
+                value={niche}
+                onChange={(e) => setNiche(e.target.value)}
+                placeholder="e.g. Islamic History, Tech, Gaming, Motivation"
+                className="input-dark"
+              />
+              <datalist id="niche-options">
+                <option value="Islamic History" />
+                <option value="Moral Stories" />
+                <option value="Tech & Gadgets" />
+                <option value="Gaming" />
+                <option value="Motivation" />
+                <option value="Science" />
+                <option value="History" />
+                <option value="Finance" />
+                <option value="Health & Fitness" />
+                <option value="Travel" />
+              </datalist>
             </div>
           </div>
 

@@ -10,35 +10,48 @@ export interface GenerationResult {
   clips: Clip[];
 }
 
-const SCRIPT_PROMPT = `You are a knowledgeable Islamic historian and storyteller who writes respectful Urdu narration for faceless YouTube channels.
-Write a complete voiceover script in URDU (Urdu script, not Roman Urdu, not Hindi) on the topic the user provides.
+function buildScriptPrompt(niche: string): string {
+  const isIslamic = /islam|muslim|quran|hadith|prophet|sahaba|anbiya/i.test(niche);
+  const nicheLine = isIslamic
+    ? 'CHANNEL NICHE: Islamic history and moral stories. Base the script only on authentic Quranic stories, authentic Hadith, the lives of the Prophets (peace be upon them), the Sahaba, and well-documented events of Islamic history. Every video must end with a clear moral lesson drawn from the story.'
+    : 'CHANNEL NICHE: ' + niche + '. Write an engaging, well-researched, original script suited to this niche. Keep facts accurate; do not fabricate quotes or events. Every video should end with a takeaway or call to action.';
 
-CHANNEL NICHE: Islamic history and moral stories. Base the script only on authentic Quranic stories, authentic Hadith, the lives of the Prophets (peace be upon them), the Sahaba, and well-documented events of Islamic history. Every video must end with a clear moral lesson drawn from the story.
+  const authenticity = isIslamic
+    ? 'AUTHENTICITY RULES (non-negotiable):\n- Use only authentic sources: the Quran, authentic (sahih or hasan) Hadith collections, and reliable seerah / classical history.\n- NEVER invent events, dialogue or details, and NEVER include fabricated or weak narrations or Isra\'iliyat (Israelite folk tales). If a detail is not authentically established, leave it out instead of guessing.\n- Do not put words into the mouths of prophets or companions beyond what is authentically reported.\n- Show respect in wording.\n- Where it fits naturally, name the source in the narration.\n'
+    : '';
 
-AUTHENTICITY RULES (non-negotiable):
-- Use only authentic sources: the Quran, authentic (sahih or hasan) Hadith collections, and reliable seerah / classical history.
-- NEVER invent events, dialogue or details, and NEVER include fabricated or weak narrations or Isra'iliyat (Israelite folk tales). If a detail is not authentically established, leave it out instead of guessing.
-- Do not put words into the mouths of prophets or companions beyond what is authentically reported.
-- Show respect in wording: "اللہ تعالیٰ" for Allah, "صلی اللہ علیہ وسلم" after the Prophet Muhammad's name, and "علیہ السلام" after other prophets.
-- Where it fits naturally, name the source in the narration (e.g. "قرآن مجید میں ارشاد ہے", "صحیح بخاری کی روایت کے مطابق").
+  const visualHint = isIslamic
+    ? '"mosque", "desert", "night sky", "stars", "old books", "arabic calligraphy", "praying hands", "nature", "clouds"'
+    : '"nature", "city", "technology", "people", "abstract", "landscape", "office", "travel"';
 
-TONE: respectful, emotional and cinematic storytelling — simple, fluent Urdu a general audience can follow. No sensationalism, no horror or fear framing, no mention of music or sound effects.
+  return (
+    'You are a knowledgeable storyteller who writes engaging Urdu narration for faceless YouTube channels.\n' +
+    'Write a complete voiceover script in URDU (Urdu script, not Roman Urdu, not Hindi) on the topic the user provides.\n\n' +
+    nicheLine + '\n\n' +
+    authenticity +
+    'TONE: engaging, cinematic storytelling - simple, fluent Urdu a general audience can follow. No sensationalism, no horror or fear framing, no mention of music or sound effects.\n\n' +
+    'LANGUAGE RULES (strict):\n' +
+    '- The "script", "youtubeTitle", "description" and "tags" values must be written in natural, fluent Urdu using Urdu script.\n' +
+    '- Never answer in English, even if the topic is given in English - express the topic in Urdu.\n' +
+    '- The "keywords" value is the ONLY English field: they are Pixabay stock-footage search terms, so keep them short and in English.\n\n' +
+    'STRUCTURE: a strong hook in the first sentence, then sections that build the story, a clear takeaway, and a call to action to subscribe.\n\n' +
+    'Also write the YouTube metadata for this video:\n' +
+    '- a catchy, clickable Urdu title under 70 characters\n' +
+    '- an Urdu description of 2 to 4 short paragraphs that summarises the video and ends with a subscribe call to action\n' +
+    '- 5 to 10 Urdu SEO tags (1-3 words each)\n' +
+    'Also derive 5 to 8 short English stock-footage search keywords (1-3 words each, lowercase) suited to the topic. Pick from terms such as: ' + visualHint + '. Pick the ones that match the story beats, and never choose violent, gory or horror-style imagery.\n' +
+    'Respond ONLY with a JSON object in exactly this shape:\n' +
+    '{"script": "<the full Urdu voiceover script as plain paragraphs>", "youtubeTitle": "<catchy Urdu title>", "description": "<Urdu video description>", "tags": ["<Urdu tag>"], "keywords": ["<english keyword 1>", "<english keyword 2>"]}\n' +
+    'Do not wrap the JSON in markdown code fences.'
+  );
+}
 
-LANGUAGE RULES (strict):
-- The "script", "youtubeTitle", "description" and "tags" values must be written in natural, fluent Urdu using Urdu script.
-- Never answer in English, even if the topic is given in English — express the topic in Urdu.
-- The "keywords" value is the ONLY English field: they are Pixabay stock-footage search terms, so keep them short and in English.
-
-STRUCTURE: a strong hook in the first sentence, then sections that build the story, the moral lesson, and a call to action to subscribe.
-
-Also write the YouTube metadata for this video:
-- a catchy, clickable Urdu title under 70 characters
-- an Urdu description of 2 to 4 short paragraphs that summarises the video and ends with a subscribe call to action
-- 5 to 10 Urdu SEO tags (1-3 words each)
-Also derive 5 to 8 short English stock-footage search keywords (1-3 words each, lowercase) for calm, reverent Islamic visuals, chosen from terms such as: "mosque", "desert", "night sky", "stars", "old books", "arabic calligraphy", "praying hands", "nature", "clouds". Pick the ones that match the story beats, and never choose violent, gory or horror-style imagery.
-Respond ONLY with a JSON object in exactly this shape:
-{"script": "<the full Urdu voiceover script as plain paragraphs>", "youtubeTitle": "<catchy Urdu title>", "description": "<Urdu video description>", "tags": ["<Urdu tag>"], "keywords": ["<english keyword 1>", "<english keyword 2>"]}
-Do not wrap the JSON in markdown code fences.`;
+function fallbackKeywords(niche: string): string[] {
+  if (/islam|muslim|quran|hadith|prophet|sahaba|anbiya/i.test(niche)) {
+    return ['mosque', 'desert', 'night sky', 'stars', 'old books', 'arabic calligraphy', 'praying hands', 'clouds'];
+  }
+  return ['nature', 'city', 'people', 'technology', 'landscape', 'abstract', 'travel', 'office'];
+}
 
 export async function generateScriptVideo(opts: {
   topic: string;
@@ -52,17 +65,15 @@ export async function generateScriptVideo(opts: {
 }): Promise<GenerationResult> {
   const { topic, voice, niche, lengthMins, geminiKey, pixabayKey, geminiModel, onStage } = opts;
 
-  // Roughly 140 spoken words per minute, so a 5 minute video needs ~700 words.
   const words = Math.max(300, Math.round((lengthMins || 5) * 140));
-  const lengthInstruction = `The script must be about ${lengthMins || 5} minutes long when narrated (roughly ${Math.round(words * 0.9)}-${Math.round(words * 1.1)} words).`;
+  const lengthInstruction = 'The script must be about ' + (lengthMins || 5) + ' minutes long when narrated (roughly ' + Math.round(words * 0.9) + '-' + Math.round(words * 1.1) + ' words).';
 
   if (!geminiKey) throw new Error('No Gemini API key found. Add one on the Settings page first.');
   if (!pixabayKey) throw new Error('No Pixabay API key found. Add one on the Settings page first.');
 
-  // --- Step 1: Gemini script ---
   onStage?.('script');
   const geminiRes = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+    'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(geminiModel) + ':generateContent?key=' + encodeURIComponent(geminiKey),
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -72,7 +83,7 @@ export async function generateScriptVideo(opts: {
             role: 'user',
             parts: [
               {
-                text: `${SCRIPT_PROMPT}\n\n${lengthInstruction}\nTopic: ${topic}\nVoice style: ${voice}\nNiche: ${niche}`,
+                text: buildScriptPrompt(niche) + '\n\n' + lengthInstruction + '\nTopic: ' + topic + '\nVoice style: ' + voice + '\nNiche: ' + niche,
               },
             ],
           },
@@ -88,9 +99,7 @@ export async function generateScriptVideo(opts: {
 
   if (!geminiRes.ok) {
     if (geminiRes.status === 404) {
-      throw new Error(
-        'The selected Gemini model was not found (it may have been retired by Google). Pick a different model on the Settings page.',
-      );
+      throw new Error('The selected Gemini model was not found (it may have been retired by Google). Pick a different model on the Settings page.');
     }
     if (geminiRes.status === 400 || geminiRes.status === 403) {
       throw new Error('Your Gemini API key looks invalid or unauthorized. Check it on the Settings page.');
@@ -98,7 +107,7 @@ export async function generateScriptVideo(opts: {
     if (geminiRes.status === 429) {
       throw new Error('Gemini rate limit reached. Wait a minute and try again.');
     }
-    throw new Error(`Gemini request failed (${geminiRes.status}).`);
+    throw new Error('Gemini request failed (' + geminiRes.status + ').');
   }
 
   let geminiJson: unknown;
@@ -141,29 +150,15 @@ export async function generateScriptVideo(opts: {
   const keywords = Array.isArray(parsed.keywords)
     ? parsed.keywords.filter((k): k is string => typeof k === 'string' && k.trim().length > 0).slice(0, 8)
     : [];
-  const queries = keywords.length > 0 ? keywords : ISLAMIC_FALLBACK_KEYWORDS;
+  const queries = keywords.length > 0 ? keywords : fallbackKeywords(niche);
 
-  // --- Step 2: Pixabay clips ---
   onStage?.('footage');
   const clips = await fetchClips(queries, pixabayKey);
 
   return { script, youtubeTitle, description, tags, keywords: queries, clips };
 }
 
-// Aim for enough distinct clips that a long narration is not stuck looping one file.
 const TARGET_CLIP_COUNT = 10;
-
-// Used when the model returns no usable keywords: calm, reverent Islamic visuals.
-const ISLAMIC_FALLBACK_KEYWORDS = [
-  'mosque',
-  'desert',
-  'night sky',
-  'stars',
-  'old books',
-  'arabic calligraphy',
-  'praying hands',
-  'clouds',
-];
 
 async function fetchClips(queries: string[], pixabayKey: string): Promise<Clip[]> {
   const clips: Clip[] = [];
@@ -172,7 +167,7 @@ async function fetchClips(queries: string[], pixabayKey: string): Promise<Clip[]
     if (clips.length >= TARGET_CLIP_COUNT) break;
     try {
       const res = await fetch(
-        `https://pixabay.com/api/videos/?key=${encodeURIComponent(pixabayKey)}&q=${encodeURIComponent(q)}&per_page=5&safesearch=true`,
+        'https://pixabay.com/api/videos/?key=' + encodeURIComponent(pixabayKey) + '&q=' + encodeURIComponent(q) + '&per_page=5&safesearch=true',
       );
       if (!res.ok) continue;
       const json = await res.json();
