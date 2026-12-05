@@ -4,6 +4,8 @@ import type { Clip, VisualStyle } from '@/lib/storage';
 export interface GenerationResult {
   script: string;
   youtubeTitle: string;
+  /** Short hook burned onto the thumbnail. */
+  thumbnailText: string;
   description: string;
   tags: string[];
   keywords: string[];
@@ -41,9 +43,10 @@ function buildScriptPrompt(niche: string, visualStyle?: string): string {
     '- a catchy, clickable Urdu title under 70 characters\n' +
     '- an Urdu description of 2 to 4 short paragraphs that summarises the video and ends with a subscribe call to action\n' +
     '- 5 to 10 Urdu SEO tags (1-3 words each)\n' +
+    '- a thumbnail hook: 3 to 6 words in the SAME language as the rest of the metadata (Urdu for Urdu channels) that makes people want to click. It must promise the payoff of the story without lying or using all caps. Examples: "بیبی ٹائیگر پھنس گیا!" or "ایک جھوٹ نے سب بدل دیا" or "White Tiger Trapped!"\n' +
     'Also derive 5 to 8 short English stock-footage search keywords (1-3 words each, lowercase) suited to the topic. Pick from terms such as: ' + visualHint + '. Pick the ones that match the story beats, and never choose violent, gory or horror-style imagery.\n' +
     'Respond ONLY with a JSON object in exactly this shape:\n' +
-    '{"script": "<the full Urdu voiceover script as plain paragraphs>", "youtubeTitle": "<catchy Urdu title>", "description": "<Urdu video description>", "tags": ["<Urdu tag>"], "keywords": ["<english keyword 1>", "<english keyword 2>"]}\n' +
+    '{"script": "<the full Urdu voiceover script as plain paragraphs>", "youtubeTitle": "<catchy Urdu title>", "thumbnailText": "<3-6 word clickable thumbnail hook>", "description": "<Urdu video description>", "tags": ["<Urdu tag>"], "keywords": ["<english keyword 1>", "<english keyword 2>"]}\n' +
     'Do not wrap the JSON in markdown code fences.'
   );
 }
@@ -145,6 +148,7 @@ export async function generateScriptVideo(opts: {
   let parsed: {
     script?: unknown;
     youtubeTitle?: unknown;
+    thumbnailText?: unknown;
     description?: unknown;
     tags?: unknown;
     keywords?: unknown;
@@ -158,6 +162,10 @@ export async function generateScriptVideo(opts: {
   const script = cleanScript(parsed.script) || cleanScript(rawText) || rawText.trim();
   const youtubeTitle =
     typeof parsed.youtubeTitle === 'string' && parsed.youtubeTitle.trim() ? parsed.youtubeTitle.trim() : topic;
+  const rawThumbHook = typeof parsed.thumbnailText === 'string' ? parsed.thumbnailText.trim() : '';
+  const thumbnailText = rawThumbHook
+    ? rawThumbHook.split(/\s+/).slice(0, 7).join(' ')
+    : youtubeTitle.split(/\s+/).slice(0, 6).join(' ');
   const description = typeof parsed.description === 'string' ? parsed.description.trim() : '';
   const tags = Array.isArray(parsed.tags)
     ? parsed.tags.filter((t): t is string => typeof t === 'string' && t.trim().length > 0).slice(0, 10)
@@ -175,7 +183,7 @@ export async function generateScriptVideo(opts: {
   onStage?.('footage');
   const clips = await fetchClips(queries, pixabayKey);
 
-  return { script, youtubeTitle, description, tags, keywords: queries, clips };
+  return { script, youtubeTitle, thumbnailText, description, tags, keywords: queries, clips };
 }
 
 const TARGET_CLIP_COUNT = 10;

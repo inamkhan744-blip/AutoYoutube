@@ -93,6 +93,7 @@ STYLE_GRADES = {
     "noir": "hue=s=0,eq=contrast=1.22:brightness=-0.02,vignette=PI/4",
     "tech": "colorbalance=bs=0.1:gm=0.03,eq=saturation=1.18:contrast=1.07",
     "nature": "eq=contrast=1.04:saturation=1.05:gamma=1.01",
+    "horror": "eq=contrast=1.2:saturation=0.75:brightness=-0.04,colorbalance=bs=0.08:rs=-0.05,vignette=PI/4.5",
 }
 DEFAULT_VISUAL_STYLE = "cinematic"
 

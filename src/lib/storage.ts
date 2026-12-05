@@ -54,7 +54,8 @@ export type VisualStyle =
   | 'vintage'
   | 'noir'
   | 'tech'
-  | 'nature';
+  | 'nature'
+  | 'horror';
 
 export interface VisualStyleOption {
   id: VisualStyle;
@@ -144,6 +145,15 @@ export const VISUAL_STYLES: VisualStyleOption[] = [
   },
 ];
 
+VISUAL_STYLES.push({
+  id: 'horror',
+  label: 'Horror / Mystery',
+  blurb: 'Cold, foggy suspense grade for spooky stories.',
+  keywords: ['fog', 'dark forest', 'night', 'abandoned house', 'moonlight'],
+  promptHint:
+    'Write a suspenseful, spooky mystery narration with atmosphere, unanswered questions and a twist. Keep it non-graphic and tasteful: no gore, no blasphemy, no horror that could frighten young children, and no occult practices presented positively.',
+});
+
 export const DEFAULT_VISUAL_STYLE: VisualStyle = 'cinematic';
 
 export function visualStyleOption(id?: string): VisualStyleOption {
@@ -168,6 +178,8 @@ export interface StoredVideo {
   thumbnailUrl: string;
   aspectRatio: '16:9' | '9:16';
   visualStyle: VisualStyle;
+  // Short punchy hook written on the thumbnail (Urdu or English).
+  thumbText?: string;
   script: string;
   favorite?: boolean;
   notes?: string;
@@ -292,6 +304,7 @@ export function loadVideos(): StoredVideo[] {
       thumbnailUrl: v.thumbnailUrl ?? '',
       aspectRatio: (v.aspectRatio === '9:16' ? '9:16' : '16:9'),
       visualStyle: visualStyleOption(v.visualStyle).id,
+      thumbText: typeof v.thumbText === 'string' ? v.thumbText : '',
       script: cleanScript(v.script),
       favorite: v.favorite === true,
       notes: typeof v.notes === 'string' ? v.notes : '',
@@ -334,7 +347,10 @@ export function updateVideoThumbnail(id: string, thumbnailUrl: string): void {
   saveVideos(videos);
 }
 
-export function updateVideoScript(id: string, patch: Partial<Pick<StoredVideo, 'script' | 'youtubeTitle' | 'description' | 'tags'>>): void {
+export function updateVideoScript(
+  id: string,
+  patch: Partial<Pick<StoredVideo, 'script' | 'youtubeTitle' | 'description' | 'tags' | 'thumbText'>>,
+): void {
   const videos = loadVideos().map((v) => (v.id === id ? { ...v, ...patch } : v));
   saveVideos(videos);
 }

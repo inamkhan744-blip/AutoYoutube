@@ -26,7 +26,7 @@ import { loadVideos, updateVideoStatus, loadSettings, saveVideos, trackUsage, du
 import type { StoredVideo, VideoStatus, RenderStatus } from '@/lib/storage';
 import { parseRepo, commitFile, triggerWorkflow, listRecentRuns, getRun, getRunJobs, computeRunProgress, renderStatusToVideoStatus } from '@/lib/github';
 import { StatusBadge } from '@/components/ui';
-import { buildThumbnail, downloadThumbnail, backgroundForStyle, THUMB_TEMPLATES } from '@/lib/thumbnail';
+import { buildThumbnail, downloadThumbnail, pickBackground, THUMB_TEMPLATES } from '@/lib/thumbnail';
 import type { ThumbTemplate } from '@/lib/thumbnail';
 
 const filters: ('All' | VideoStatus)[] = ['All', 'Queued', 'Pending', 'Rendering', 'Rendered', 'Uploaded', 'Failed'];
@@ -175,6 +175,7 @@ export function MyVideos() {
   const [thumbTemplate, setThumbTemplate] = useState<ThumbTemplate>('banner');
   const [thumbPreview, setThumbPreview] = useState('');
   const [thumbBusy, setThumbBusy] = useState(false);
+  const [thumbText, setThumbText] = useState('');
   const messageTimer = useRef<number | undefined>(undefined);
   const pollTimers = useRef<Record<string, number>>({});
 
@@ -426,14 +427,19 @@ export function MyVideos() {
     URL.revokeObjectURL(url);
   };
 
-  const buildThumb = async (video: StoredVideo, template: ThumbTemplate) => {
+  const buildThumb = async (video: StoredVideo, template: ThumbTemplate, hook?: string) => {
     setThumbBusy(true);
+    const text = (hook ?? thumbText).trim() || video.thumbText || video.youtubeTitle || video.title;
     try {
       const dataUrl = await buildThumbnail({
-        title: video.youtubeTitle || video.title,
+        title: text,
         badge: video.niche,
         template,
-        background: backgroundForStyle(video.visualStyle),
+        background: pickBackground({
+          style: video.visualStyle,
+          niche: video.niche,
+          title: `${text} ${video.title}`,
+        }),
       });
       setThumbPreview(dataUrl);
       try {
@@ -450,10 +456,12 @@ export function MyVideos() {
   };
 
   const openThumbnailEditor = (video: StoredVideo) => {
+    const hook = video.thumbText || video.youtubeTitle || video.title;
     setThumbVideoId(video.id);
     setThumbTemplate('banner');
+    setThumbText(hook);
     setThumbPreview(video.thumbnailUrl?.startsWith('data:') ? video.thumbnailUrl : '');
-    void buildThumb(video, 'banner');
+    void buildThumb(video, 'banner', hook);
   };
 
   const fillMissingThumbnails = async () => {
@@ -464,11 +472,12 @@ export function MyVideos() {
     }
     for (const v of missing) {
       try {
+        const hook = v.thumbText || v.youtubeTitle || v.title;
         const dataUrl = await buildThumbnail({
-          title: v.youtubeTitle || v.title,
+          title: hook,
           badge: v.niche,
           template: 'banner',
-          background: backgroundForStyle(v.visualStyle),
+          background: pickBackground({ style: v.visualStyle, niche: v.niche, title: `${hook} ${v.title}` }),
         });
         try {
           updateVideoThumbnail(v.id, dataUrl);
@@ -839,6 +848,19 @@ export function MyVideos() {
                 <button onClick={() => setThumbVideoId(null)} className="btn-ghost !px-2 !py-1 text-xs">Close</button>
               </div>
 
+              <div className="mb-4">
+                <label htmlFor="thumb-hook" className="mb-1 block text-[11px] font-medium text-slate-400">
+                  Thumbnail text (hook) — Urdu or English
+                </label>
+                <input
+                  id="thumb-hook"
+                  value={thumbText}
+                  onChange={(e) => setThumbText(e.target.value)}
+                  placeholder="e.g. بے بی ٹائیگر پھنس گیا!"
+                  className="input-dark !py-1.5 !text-sm"
+                />
+              </div>
+
               <div className="flex flex-wrap gap-1.5">
                 {THUMB_TEMPLATES.map((t) => (
                   <button
@@ -848,7 +870,7 @@ export function MyVideos() {
                     disabled={thumbBusy}
                     onClick={() => {
                       setThumbTemplate(t.id);
-                      void buildThumb(v, t.id);
+                      void buildThumb(v, t.id, thumbText);
                     }}
                     className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-all ${
                       thumbTemplate === t.id
@@ -889,7 +911,7 @@ export function MyVideos() {
                 <button
                   type="button"
                   disabled={thumbBusy}
-                  onClick={() => void buildThumb(v, thumbTemplate)}
+                  onClick={() => void buildThumb(v, thumbTemplate, thumbText)}
                   className="btn-ghost !py-1.5 !px-3 text-xs disabled:opacity-40"
                 >
                   {thumbBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />}
@@ -899,6 +921,8 @@ export function MyVideos() {
                   type="button"
                   onClick={() => {
                     if (thumbPreview) updateVideoThumbnail(v.id, thumbPreview);
+                    if (thumbText.trim()) updateVideoScript(v.id, { thumbText: thumbText.trim() });
+                    setVideos(loadVideos());
                     setThumbVideoId(null);
                   }}
                   className="btn-primary !py-1.5 !px-3 text-xs"

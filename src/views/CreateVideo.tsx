@@ -49,7 +49,7 @@ import type { VisualStyle } from '@/lib/storage';
 import {
   buildThumbnail,
   downloadThumbnail,
-  backgroundForStyle,
+  pickBackground,
   THUMB_TEMPLATES,
 } from '@/lib/thumbnail';
 import type { ThumbTemplate } from '@/lib/thumbnail';
@@ -107,6 +107,7 @@ export function CreateVideo() {
   const [thumbTemplate, setThumbTemplate] = useState<ThumbTemplate>('banner');
   const [thumbPreview, setThumbPreview] = useState('');
   const [thumbBusy, setThumbBusy] = useState(false);
+  const [thumbText, setThumbText] = useState('');
   const [template, setTemplate] = useState('');
   const [voice, setVoice] = useState(() => loadSettings().voice);
   const [niche, setNiche] = useState('Islamic History');
@@ -190,6 +191,7 @@ export function CreateVideo() {
       setResult(res);
       setEditScript(res.script);
       setEditTitle(res.youtubeTitle);
+      setThumbText(res.thumbnailText);
       setEditDesc(res.description);
       setEditTags(res.tags.join(', '));
       setPhase('done');
@@ -209,6 +211,7 @@ export function CreateVideo() {
         voice,
         aspectRatio,
         visualStyle,
+        thumbText: res.thumbnailText,
         thumbnailUrl: thumbnailUrl.trim(),
         script: res.script,
         clips: res.clips,
@@ -217,7 +220,7 @@ export function CreateVideo() {
       trackUsage('gemini');
       trackUsage('pixabay', res.clips.length || 1);
       // Every video gets a bold channel-style thumbnail straight away.
-      void makeThumbnail(newId, res.youtubeTitle || title.trim(), thumbTemplate);
+      void makeThumbnail(newId, res.thumbnailText || res.youtubeTitle || title.trim(), thumbTemplate);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
       setPhase('error');
@@ -231,7 +234,7 @@ export function CreateVideo() {
         title: titleText,
         badge: niche,
         template,
-        background: backgroundForStyle(visualStyle),
+        background: pickBackground({ style: visualStyle, niche, title: titleText }),
       });
       setThumbPreview(dataUrl);
       if (videoId) {
@@ -735,7 +738,7 @@ export function CreateVideo() {
                     onClick={() =>
                       void makeThumbnail(
                         savedVideoId,
-                        editTitle.trim() || result.youtubeTitle || title,
+                        thumbText.trim() || editTitle.trim() || result.youtubeTitle || title,
                         thumbTemplate,
                       )
                     }
@@ -769,7 +772,11 @@ export function CreateVideo() {
                         disabled={thumbBusy}
                         onClick={() => {
                           setThumbTemplate(t.id);
-                          void makeThumbnail(savedVideoId, editTitle.trim() || result.youtubeTitle || title, t.id);
+                          void makeThumbnail(
+                            savedVideoId,
+                            thumbText.trim() || editTitle.trim() || result.youtubeTitle || title,
+                            t.id,
+                          );
                         }}
                         className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-all ${
                           thumbTemplate === t.id
@@ -780,6 +787,34 @@ export function CreateVideo() {
                         {t.label}
                       </button>
                     ))}
+                  </div>
+                  <div className="mt-3">
+                    <label htmlFor="thumb-text" className="mb-1 block text-[11px] font-medium text-slate-400">
+                      Thumbnail text (the hook people see) — Urdu or English
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        id="thumb-text"
+                        value={thumbText}
+                        onChange={(e) => setThumbText(e.target.value)}
+                        placeholder="e.g. بیبی ٹائیگر پھنس گیا! / White Tiger Trapped!"
+                        className="input-dark !py-1.5 !text-sm"
+                      />
+                      <button
+                        type="button"
+                        disabled={thumbBusy}
+                        onClick={() =>
+                          void makeThumbnail(
+                            savedVideoId,
+                            thumbText.trim() || editTitle.trim() || result.youtubeTitle || title,
+                            thumbTemplate,
+                          )
+                        }
+                        className="btn-ghost shrink-0 !py-1.5 !px-3 text-xs disabled:opacity-40"
+                      >
+                        Apply
+                      </button>
+                    </div>
                   </div>
                   {thumbPreview ? (
                     <img
@@ -795,7 +830,7 @@ export function CreateVideo() {
                   <div className="mt-3 flex flex-wrap gap-2">
                     <button
                       type="button"
-                      onClick={() => downloadThumbnail(thumbPreview, editTitle.trim() || title || 'thumbnail')}
+                      onClick={() => downloadThumbnail(thumbPreview, thumbText.trim() || editTitle.trim() || title || 'thumbnail')}
                       disabled={!thumbPreview}
                       className="btn-ghost !py-1.5 !px-3 text-xs disabled:opacity-40"
                     >

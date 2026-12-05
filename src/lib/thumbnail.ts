@@ -34,12 +34,76 @@ export const STYLE_BACKGROUNDS: Record<VisualStyle, string> = {
   devotional: '/thumbnails/desert.jpg',
   vintage: '/thumbnails/desert.jpg',
   noir: '/thumbnails/desert.jpg',
-  tech: '/thumbnails/school.jpg',
+  tech: '/thumbnails/gaming.jpg',
   nature: '/thumbnails/zoo.jpg',
+  horror: '/thumbnails/horror.jpg',
 };
 
 export function backgroundForStyle(style?: string): string {
   return STYLE_BACKGROUNDS[(style as VisualStyle) ?? 'cinematic'] ?? STYLE_BACKGROUNDS.cinematic;
+}
+
+/**
+ * Pick a backdrop that matches the video's actual subject: a cartoon video
+ * gets cartoon art, a horror story gets a foggy night, a cooking video gets
+ * food, and so on. The niche and title are scored against keyword groups, and
+ * the selected visual style is used as the fallback.
+ */
+export function pickBackground(options: {
+  style?: string;
+  niche?: string;
+  title?: string;
+}): string {
+  const text = `${options.style ?? ''} ${options.niche ?? ''} ${options.title ?? ''}`.toLowerCase();
+
+  const rules: { background: string; words: string[] }[] = [
+    {
+      background: '/thumbnails/horror.jpg',
+      words: ['horror', 'jinn', 'jin', 'bhoot', 'ghost', 'haunted', 'dark', 'mystery', 'mysterious', 'spooky', 'fear', 'raaz'],
+    },
+    {
+      background: '/thumbnails/gaming.jpg',
+      words: ['gaming', 'game', 'gamer', 'pubg', 'minecraft', 'fortnite', 'esports', 'console', 'tech', 'technology', 'ai '],
+    },
+    {
+      background: '/thumbnails/sports.jpg',
+      words: ['sport', 'cricket', 'football', 'soccer', 'match', 'tournament', 'athlete', 'olympic', 'khel'],
+    },
+    {
+      background: '/thumbnails/food.jpg',
+      words: ['food', 'recipe', 'cooking', 'biryani', 'curry', 'kitchen', 'chef', 'dessert', 'khana', 'cook'],
+    },
+    {
+      background: '/thumbnails/space.jpg',
+      words: ['space', 'science', 'planet', 'universe', 'galaxy', 'star', 'physics', 'nasa', 'cosmos'],
+    },
+    {
+      background: '/thumbnails/finance.jpg',
+      words: ['finance', 'money', 'business', 'invest', 'stock', 'crypto', 'wealth', 'earn', 'paisa', 'bank'],
+    },
+    {
+      background: '/thumbnails/desert.jpg',
+      words: ['islam', 'islamic', 'quran', 'hadith', 'prophet', 'nabi', 'sahaba', 'anbiya', 'mosque', 'allah', 'devotional', 'dua', 'seerat'],
+    },
+    {
+      background: '/thumbnails/zoo.jpg',
+      words: ['animal', 'zoo', 'tiger', 'lion', 'jungle', 'bird', 'cartoon', 'kids', 'children', 'bachon', 'story for kids'],
+    },
+    {
+      background: '/thumbnails/school.jpg',
+      words: ['school', 'education', 'student', 'exam', 'manners', 'adab', 'teacher', 'learning', 'seekh'],
+    },
+    {
+      background: '/thumbnails/courtyard.jpg',
+      words: ['moral', 'family', 'courtyard', 'village', 'home', 'kindness', 'honesty', 'story'],
+    },
+  ];
+
+  for (const rule of rules) {
+    if (rule.words.some((word) => text.includes(word))) return rule.background;
+  }
+
+  return backgroundForStyle(options.style);
 }
 
 export interface ThumbnailOptions {
