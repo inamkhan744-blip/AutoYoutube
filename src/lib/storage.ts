@@ -24,6 +24,9 @@ export interface AppSettings {
   githubBranch: string;
   githubWorkflow: string;
   language: 'en' | 'ur';
+  musicEnabled: boolean;
+  musicUrl: string;
+  musicVolume: number;
 }
 
 export type VideoStatus = 'Queued' | 'Pending' | 'Rendering' | 'Rendered' | 'Uploaded' | 'Failed';
@@ -42,6 +45,7 @@ export interface StoredVideo {
   niche: string;
   voice: string;
   thumbnailUrl: string;
+  aspectRatio: '16:9' | '9:16';
   script: string;
   clips: Clip[];
   // GitHub Actions render tracking
@@ -90,6 +94,9 @@ const defaultSettings: AppSettings = {
   githubBranch: 'main',
   githubWorkflow: 'run_automation.yml',
   language: 'en',
+  musicEnabled: false,
+  musicUrl: '',
+  musicVolume: 0.15,
 };
 
 // Gemini sometimes returns the script as a JSON string that wraps the real
@@ -149,6 +156,7 @@ export function loadVideos(): StoredVideo[] {
       tags: Array.isArray(v.tags) ? v.tags : [],
       voice: v.voice ?? DEFAULT_VOICE,
       thumbnailUrl: v.thumbnailUrl ?? '',
+      aspectRatio: (v.aspectRatio === '9:16' ? '9:16' : '16:9'),
       script: cleanScript(v.script),
       clips: Array.isArray(v.clips) ? v.clips : [],
       renderRunId: typeof v.renderRunId === 'number' ? v.renderRunId : undefined,

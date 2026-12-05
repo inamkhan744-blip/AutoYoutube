@@ -151,14 +151,19 @@ export function MyVideos() {
     setRenderingId(video.id);
     setMessage('');
     try {
+      const s = loadSettings();
       const payload = {
         title: video.youtubeTitle || video.title,
         description: video.description,
         tags: video.tags,
         script: video.script,
         voiceId: video.voice,
+        aspectRatio: video.aspectRatio,
         videoUrls: video.clips.map((c) => c.url),
         thumbnailUrl: video.thumbnailUrl,
+        musicEnabled: s.musicEnabled,
+        musicUrl: s.musicUrl,
+        musicVolume: s.musicVolume,
       };
       const startedAt = new Date().toISOString();
       await commitFile(
@@ -261,14 +266,19 @@ export function MyVideos() {
   };
 
   const downloadPayload = (video: StoredVideo) => {
+    const s = loadSettings();
     const payload = {
       title: video.youtubeTitle || video.title,
       description: video.description,
       tags: video.tags,
       script: video.script,
       voiceId: video.voice,
+      aspectRatio: video.aspectRatio,
       videoUrls: video.clips.map((clip) => clip.url),
       thumbnailUrl: video.thumbnailUrl,
+      musicEnabled: s.musicEnabled,
+      musicUrl: s.musicUrl,
+      musicVolume: s.musicVolume,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);

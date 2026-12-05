@@ -43,9 +43,19 @@ function formatDate(iso: string): string {
   return new Date(iso).toISOString().slice(0, 10);
 }
 
+const TEMPLATES: { id: string; label: string; title: string; niche: string; length: string }[] = [
+  { id: 'nuh', label: 'Hazrat Nuh (A.S) - The Ark', title: 'The Story of Prophet Nuh and the Great Flood', niche: 'Islamic History', length: '10 mins' },
+  { id: 'adam', label: 'Hazrat Adam (A.S) - First Human', title: 'The Creation of Adam and the First Test', niche: 'Islamic History', length: '5 mins' },
+  { id: 'khadija', label: 'Hazrat Khadija (R.A) - First Believer', title: 'The Life and Faith of Khadija tul Kubra', niche: 'Islamic History', length: '5 mins' },
+  { id: 'moral-honesty', label: 'Moral Story - Honesty', title: 'The Boy Who Never Lied: A Moral Story', niche: 'Moral Stories', length: '5 mins' },
+  { id: 'moral-kindness', label: 'Moral Story - Kindness', title: 'The Stranger and the Kind Heart', niche: 'Moral Stories', length: '5 mins' },
+];
+
 export function CreateVideo() {
   const [title, setTitle] = useState('');
   const [length, setLength] = useState('5 mins');
+  const [aspectRatio, setAspectRatio] = useState<'16:9' | '9:16'>('16:9');
+  const [template, setTemplate] = useState('');
   const [voice, setVoice] = useState(() => loadSettings().voice);
   const [niche, setNiche] = useState('Islamic History');
   const [thumbnailUrl, setThumbnailUrl] = useState('');
@@ -114,6 +124,7 @@ export function CreateVideo() {
         status: 'Pending',
         niche,
         voice,
+        aspectRatio,
         thumbnailUrl: thumbnailUrl.trim(),
         script: res.script,
         clips: res.clips,
@@ -148,6 +159,25 @@ export function CreateVideo() {
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
         {/* Form */}
         <div className="card space-y-5 self-start p-6">
+          <div>
+            <label htmlFor="template" className="mb-1.5 block text-sm font-medium text-slate-300">Story Template</label>
+            <select
+              id="template"
+              value={template}
+              onChange={(e) => {
+                setTemplate(e.target.value);
+                const t = TEMPLATES.find((x) => x.id === e.target.value);
+                if (t) { setTitle(t.title); setNiche(t.niche); setLength(t.length); }
+              }}
+              className="input-dark appearance-none"
+            >
+              <option value="">— Custom topic —</option>
+              {TEMPLATES.map((t) => (
+                <option key={t.id} value={t.id}>{t.label}</option>
+              ))}
+            </select>
+          </div>
+
           <div>
             <label htmlFor="title" className="mb-1.5 block text-sm font-medium text-slate-300">
               Video Topic / Title
@@ -204,6 +234,19 @@ export function CreateVideo() {
                 <option>Islamic History</option>
                 <option>Moral Stories</option>
               </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="aspect" className="mb-1.5 block text-sm font-medium text-slate-300">Aspect Ratio</label>
+              <select id="aspect" value={aspectRatio} onChange={(e) => setAspectRatio(e.target.value as '16:9' | '9:16')} className="input-dark appearance-none">
+                <option value="16:9">16:9 Landscape (YouTube)</option>
+                <option value="9:16">9:16 Vertical (Shorts/Reels)</option>
+              </select>
+            </div>
+            <div className="flex items-end">
+              <p className="text-xs text-slate-500">Vertical renders are cropped for Shorts/Reels/TikTok.</p>
             </div>
           </div>
 

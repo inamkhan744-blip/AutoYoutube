@@ -370,6 +370,30 @@ export function Settings() {
         })()}
       </section>
 
+      {/* Background music */}
+      <section className="card p-6">
+        <div className="mb-5 flex items-center gap-3">
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-500/20 bg-emerald-500/10">
+            <Cpu className="h-[18px] w-[18px] text-emerald-400" />
+          </span>
+          <div>
+            <h2 className="text-sm font-semibold text-white">Background Music (free)</h2>
+            <p className="text-xs text-slate-500">Mixed into the rendered video with voice ducking.</p>
+          </div>
+        </div>
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <span className="text-sm text-slate-300">Enable background music</span>
+            <Toggle enabled={settings.musicEnabled} onChange={(v) => set('musicEnabled', v)} label="Enable background music" />
+          </div>
+          <Field label="Music URL (mp3)" hint="Direct link to a royalty-free mp3. Leave empty to skip." value={settings.musicUrl} onChange={(v) => set('musicUrl', v)} placeholder="https://.../music.mp3" />
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-slate-300">Music volume ({Math.round(settings.musicVolume * 100)}%)</label>
+            <input type="range" min={0} max={0.5} step={0.01} value={settings.musicVolume} onChange={(e) => set('musicVolume', Number(e.target.value))} className="w-full" />
+          </div>
+        </div>
+      </section>
+
       {/* Language */}
       <section className="card p-6">
         <div className="flex items-start justify-between gap-4">
