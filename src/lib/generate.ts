@@ -65,11 +65,13 @@ export async function generateScriptVideo(opts: {
   lengthMins: number;
   geminiKey: string;
   pixabayKey: string;
+  /** Optional: adds free real b-roll from Pexels alongside the Pixabay clips. */
+  pexelsKey?: string;
   geminiModel: string;
   visualStyle?: VisualStyle | string;
   onStage?: (stage: 'script' | 'footage') => void;
 }): Promise<GenerationResult> {
-  const { topic, voice, niche, lengthMins, geminiKey, pixabayKey, geminiModel, visualStyle, onStage } = opts;
+  const { topic, voice, niche, lengthMins, geminiKey, pixabayKey, pexelsKey, geminiModel, visualStyle, onStage } = opts;
   const style = visualStyleOption(visualStyle);
 
   const words = Math.max(300, Math.round((lengthMins || 5) * 140));
@@ -181,18 +183,18 @@ export async function generateScriptVideo(opts: {
       : [...style.keywords.slice(0, 4), ...fallbackKeywords(niche).slice(0, 4)];
 
   onStage?.('footage');
-  const clips = await fetchClips(queries, pixabayKey);
+  const clips = await fetchClips(queries, pixabayKey, pexelsKey?.trim() || '');
 
   return { script, youtubeTitle, thumbnailText, description, tags, keywords: queries, clips };
 }
 
 const TARGET_CLIP_COUNT = 10;
 
-async function fetchClips(queries: string[], pixabayKey: string): Promise<Clip[]> {
+async function fetchPixabayClips(queries: string[], pixabayKey: string, limit: number): Promise<Clip[]> {
   const clips: Clip[] = [];
   const seen = new Set<number>();
   for (const q of queries.slice(0, 8)) {
-    if (clips.length >= TARGET_CLIP_COUNT) break;
+    if (clips.length >= limit) break;
     try {
       const res = await fetch(
         'https://pixabay.com/api/videos/?key=' + encodeURIComponent(pixabayKey) + '&q=' + encodeURIComponent(q) + '&per_page=5&safesearch=true',
@@ -201,7 +203,7 @@ async function fetchClips(queries: string[], pixabayKey: string): Promise<Clip[]
       const json = await res.json();
       const hits = Array.isArray(json?.hits) ? json.hits : [];
       for (const hit of hits) {
-        if (clips.length >= TARGET_CLIP_COUNT) break;
+        if (clips.length >= limit) break;
         const id = typeof hit.id === 'number' ? hit.id : NaN;
         if (seen.has(id)) continue;
         const variants = hit?.videos ?? {};
@@ -230,4 +232,85 @@ async function fetchClips(queries: string[], pixabayKey: string): Promise<Clip[]
     }
   }
   return clips;
+}
+
+interface PexelsVideoFile {
+  file_type?: string;
+  width?: number;
+  height?: number;
+  link?: string;
+}
+
+interface PexelsVideo {
+  id?: number;
+  duration?: number;
+  image?: string;
+  video_files?: PexelsVideoFile[];
+}
+
+/** Free 4K/HD b-roll from Pexels (own free API key, no card needed). */
+async function fetchPexelsClips(queries: string[], pexelsKey: string, limit: number): Promise<Clip[]> {
+  const clips: Clip[] = [];
+  const seen = new Set<number>();
+  for (const q of queries.slice(0, 8)) {
+    if (clips.length >= limit) break;
+    try {
+      const res = await fetch(
+        'https://api.pexels.com/videos/search?query=' +
+          encodeURIComponent(q) +
+          '&per_page=4&orientation=landscape&size=medium',
+        { headers: { Authorization: pexelsKey } },
+      );
+      if (!res.ok) continue;
+      const json = await res.json();
+      const videos = Array.isArray(json?.videos) ? (json.videos as PexelsVideo[]) : [];
+      for (const video of videos) {
+        if (clips.length >= limit) break;
+        const id = typeof video.id === 'number' ? video.id : NaN;
+        if (!Number.isNaN(id) && seen.has(id)) continue;
+        const files = (Array.isArray(video.video_files) ? video.video_files : []).filter(
+          (f) => typeof f?.link === 'string' && (f?.file_type ? f.file_type === 'video/mp4' : true),
+        );
+        const hd = files
+          .filter((f) => (f.width ?? 0) >= 1280)
+          .sort((a, b) => (b.width ?? 0) - (a.width ?? 0))[0];
+        const chosen = hd ?? files[0];
+        if (!chosen?.link) continue;
+        if (!Number.isNaN(id)) seen.add(id);
+        clips.push({
+          // Negative ids keep Pexels clips distinct from Pixabay ids.
+          id: Number.isNaN(id) ? Math.random() : -id,
+          duration: typeof video.duration === 'number' ? video.duration : 0,
+          image: typeof video.image === 'string' ? video.image : '',
+          url: chosen.link as string,
+          quality: 'hd',
+          width: chosen.width ?? 0,
+          height: chosen.height ?? 0,
+        });
+      }
+    } catch {
+      // Pexels is optional: a failed query must never stop a generation
+    }
+  }
+  return clips;
+}
+
+/** Alternate real Pexels b-roll into the Pixabay footage so cuts feel alive. */
+function mixClips(pexels: Clip[], pixabay: Clip[]): Clip[] {
+  const mixed: Clip[] = [];
+  let p = 0;
+  let q = 0;
+  while (mixed.length < TARGET_CLIP_COUNT && (p < pexels.length || q < pixabay.length)) {
+    if (p < pexels.length) mixed.push(pexels[p++]);
+    for (let i = 0; i < 2 && q < pixabay.length; i++) mixed.push(pixabay[q++]);
+  }
+  return mixed;
+}
+
+async function fetchClips(queries: string[], pixabayKey: string, pexelsKey: string): Promise<Clip[]> {
+  const [pexels, pixabay] = await Promise.all([
+    pexelsKey ? fetchPexelsClips(queries, pexelsKey, 5) : Promise.resolve<Clip[]>([]),
+    fetchPixabayClips(queries, pixabayKey, TARGET_CLIP_COUNT),
+  ]);
+  return mixClips(pexels, pixabay);
 }

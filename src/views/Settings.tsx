@@ -183,6 +183,13 @@ export function Settings() {
             onChange={(v) => set('pixabayKey', v)}
             placeholder="Your Pixabay API key"
           />
+          <Field
+            label="Pexels API Key (optional)"
+            hint="Free, no card: adds real HD/4K cinematic b-roll. Get a key at pexels.com/api"
+            value={settings.pexelsKey}
+            onChange={(v) => set('pexelsKey', v)}
+            placeholder="Your Pexels API key"
+          />
           <div>
             <label htmlFor="gemini-model" className="mb-1.5 block text-sm font-medium text-slate-300">
               Gemini Model

@@ -11,6 +11,7 @@ export interface Clip {
 export interface AppSettings {
   geminiKey: string;
   pixabayKey: string;
+  pexelsKey: string;
   geminiModel: string;
   voice: string;
   youtubeClientId: string;
@@ -222,6 +223,7 @@ export const DEFAULT_VOICE = 'ur-PK-AsadNeural';
 const defaultSettings: AppSettings = {
   geminiKey: '',
   pixabayKey: '',
+  pexelsKey: '',
   geminiModel: 'gemini-2.0-flash',
   voice: DEFAULT_VOICE,
   youtubeClientId: '',

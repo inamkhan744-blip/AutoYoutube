@@ -30,6 +30,7 @@ import argparse
 import asyncio
 import base64
 import json
+import math
 import os
 import pickle
 import shutil
@@ -41,7 +42,9 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode, urlparse
 
+import numpy as np
 import requests
+from PIL import Image
 from edge_tts import Communicate
 from edge_tts.exceptions import NoAudioReceived
 from moviepy import (
@@ -585,6 +588,74 @@ def _crossfade(clips: list[VideoFileClip]) -> VideoFileClip:
     return CompositeVideoClip(placed, size=TARGET_SIZE).with_duration(total)
 
 
+def _handheld(t: float, seed: float = 0.0) -> tuple[float, float]:
+    """Tiny two-sine camera drift so shots never look locked to a tripod."""
+    x = 2.2 * math.sin(t * 1.7 + seed) + 1.1 * math.sin(t * 3.3 + seed * 2.0)
+    y = 1.7 * math.sin(t * 2.1 + seed * 3.0) + 0.9 * math.sin(t * 4.3)
+    return (x, y)
+
+
+def _depth_mask(size: tuple[int, int]):
+    """Soft vertical gradient: sky stays far, the ground in front moves faster."""
+    width, height = size
+    ramp = np.linspace(0.0, 1.0, height)
+    ramp = ramp * ramp * (3.0 - 2.0 * ramp)
+    column = np.repeat(ramp[:, None], width, axis=1)
+    return ImageClip(column, is_mask=True)
+
+
+def _scene_clip(path: Path, duration: float, headroom: float = 1.18) -> ImageClip:
+    """Load a still once at its final size (the parallax move needs headroom)."""
+    with Image.open(path) as raw:
+        image = raw.convert("RGB")
+
+    target_w = int(round(TARGET_SIZE[0] * headroom))
+    target_h = int(round(TARGET_SIZE[1] * headroom))
+    scale = max(target_w / image.width, target_h / image.height)
+    image = image.resize(
+        (max(1, int(round(image.width * scale))), max(1, int(round(image.height * scale)))),
+        Image.LANCZOS,
+    )
+    left = max(0, (image.width - target_w) // 2)
+    top = max(0, (image.height - target_h) // 2)
+    image = image.crop((left, top, left + target_w, top + target_h))
+    return ImageClip(np.array(image)).with_duration(duration)
+
+
+def _parallax(still: VideoFileClip, index: int, duration: float) -> VideoFileClip:
+    """Fake 2.5D depth: two layers of the same still drift at different speeds."""
+    base = still
+    travel_x = max(1.0, (float(base.w) - TARGET_SIZE[0]) / 2.0)
+    travel_y = max(1.0, (float(base.h) - TARGET_SIZE[1]) / 2.0)
+    direction = 1.0 if index % 2 == 0 else -1.0
+    seed = index * 0.7
+
+    def far(t: float):
+        progress = min(max(t / duration, 0.0), 1.0)
+        shake_x, shake_y = _handheld(t, seed)
+        return (
+            -travel_x * progress * 0.15 * direction + shake_x,
+            -travel_y * progress * 0.12 + shake_y,
+        )
+
+    def near(t: float):
+        progress = min(max(t / duration, 0.0), 1.0)
+        shake_x, shake_y = _handheld(t, seed)
+        return (
+            travel_x * progress * 0.45 * direction + shake_x,
+            travel_y * progress * 0.35 + shake_y,
+        )
+
+    far_layer = CompositeVideoClip([base.with_position(far)], size=TARGET_SIZE)
+    near_layer = CompositeVideoClip([base.with_position(near)], size=TARGET_SIZE).with_mask(
+        _depth_mask(TARGET_SIZE).with_duration(duration)
+    )
+    composite = CompositeVideoClip([far_layer, near_layer], size=TARGET_SIZE).with_duration(duration)
+    # The depth mask has done its job; a mask on the final clip would force an
+    # alpha-channel encode for the whole film.
+    return composite.without_mask()
+
+
 def _ken_burns(clip: VideoFileClip, index: int) -> VideoFileClip:
     """Add a slow camera move (zoom or pan) inside a fixed target-size canvas."""
     duration = float(clip.duration or 0)
@@ -597,12 +668,14 @@ def _ken_burns(clip: VideoFileClip, index: int) -> VideoFileClip:
         pan_zoom = 1.0 + KEN_BURNS_ZOOM
         zoomed = clip.resized(pan_zoom)
         travel = max(0.0, float(zoomed.w) - float(TARGET_SIZE[0]))
+        centre_y = -max(0.0, float(zoomed.h) - float(TARGET_SIZE[1])) / 2.0
         pan_left = index % 6 == 2
 
         def position(t: float):
             progress = min(max(t / duration, 0.0), 1.0)
             offset = travel * (progress if pan_left else 1.0 - progress)
-            return (-offset, "center")
+            shake_x, shake_y = _handheld(t, index * 0.9)
+            return (-offset + shake_x, centre_y + shake_y)
 
         return CompositeVideoClip([zoomed.with_position(position)], size=TARGET_SIZE).with_duration(duration)
 
@@ -649,13 +722,30 @@ def build_video(
             per_shot = narration_length / max(1, len(image_paths))
             per_shot = min(max(per_shot + CROSSFADE_SECONDS * 0.8, 4.0), 12.0)
             log(f"Animating {len(image_paths)} AI scene(s) at ~{per_shot:.1f}s each")
-            for path in image_paths:
+            b_roll = list(clip_paths)
+            if b_roll:
+                log(f"Mixing {len(b_roll)} real b-roll clip(s) between the AI scenes")
+            for index, path in enumerate(image_paths):
+                # Every third shot is real footage (when available), so the
+                # video keeps true motion in between the generated stills.
+                if b_roll and index > 0 and index % 3 == 2:
+                    clip_path = b_roll.pop(0)
+                    try:
+                        real = VideoFileClip(str(clip_path))
+                        length = float(real.duration or 0)
+                        if length > 0:
+                            shot = real.without_audio().subclipped(0, min(per_shot, length))
+                            sources.append(_ken_burns(_fit_to_frame(shot), len(sources)))
+                            continue
+                        real.close()
+                    except Exception as exc:  # pragma: no cover - best effort
+                        log(f"WARNING: b-roll {Path(clip_path).name} skipped ({exc})")
                 try:
-                    still = ImageClip(str(path)).with_duration(per_shot)
+                    still = _scene_clip(path, per_shot)
                 except Exception as exc:  # pragma: no cover - corrupt image
                     log(f"WARNING: skipping scene image {path.name} ({exc})")
                     continue
-                sources.append(_ken_burns(_fit_to_frame(still), len(sources)))
+                sources.append(_parallax(still, len(sources), per_shot))
         else:
             for path in clip_paths:
                 clip = VideoFileClip(str(path))
@@ -813,6 +903,9 @@ def burn_subtitles(
     filters: list[str] = []
     if grade:
         filters.append(grade)
+        # A light moving grain reads as film rather than a clean digital still.
+        if "noise=" not in grade:
+            filters.append("noise=alls=4:allf=t")
     if has_subtitles:
         alignment = {"top": 8, "center": 5}.get(str(position or "bottom").strip().lower(), 2)
         margin_v = {"top": 60, "center": 0}.get(str(position or "bottom").strip().lower(), 48)
@@ -1069,11 +1162,18 @@ def main(argv: list[str] | None = None) -> int:
         if not image_paths:
             log("WARNING: AI scene images unavailable, falling back to stock clips")
 
+    video_urls = [str(url) for url in (payload.get("videoUrls") or [])]
     clip_paths: list[Path] = []
     if image_paths:
         log(f"Rendering from {len(image_paths)} AI scene image(s)")
+        if video_urls:
+            try:
+                clip_paths = download_videos(video_urls[:6], build_dir / "clips")
+            except RuntimeError as exc:
+                log(f"WARNING: no stock b-roll available ({exc})")
+                clip_paths = []
     else:
-        clip_paths = download_videos([str(url) for url in (payload.get("videoUrls") or [])], build_dir / "clips")
+        clip_paths = download_videos(video_urls, build_dir / "clips")
     thumbnail_path = download_thumbnail(str(payload.get("thumbnailUrl") or ""), build_dir)
 
     music_path = None

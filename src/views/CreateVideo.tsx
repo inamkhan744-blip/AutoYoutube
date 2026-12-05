@@ -184,6 +184,7 @@ export function CreateVideo() {
         lengthMins: Number.parseInt(length, 10) || 5,
         geminiKey: settings.geminiKey,
         pixabayKey: settings.pixabayKey,
+        pexelsKey: settings.pexelsKey,
         geminiModel: settings.geminiModel,
         visualStyle,
         onStage: (stage) => setPhase(stage),
@@ -480,7 +481,7 @@ export function CreateVideo() {
             )}
           </button>
           <p className="text-center text-xs text-slate-500">
-            Uses your Gemini key for the script and your Pixabay key for footage. Videos are saved to My Videos.
+            Uses your Gemini key for the script, plus your Pixabay (and optional Pexels) keys for footage. Videos are saved to My Videos.
           </p>
         </div>
 
@@ -613,7 +614,7 @@ export function CreateVideo() {
               {/* Clips */}
               <div>
                 <p className="mb-2 inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  <Film className="h-3.5 w-3.5 text-emerald-400" /> Stock Footage from Pixabay
+                  <Film className="h-3.5 w-3.5 text-emerald-400" /> Stock Footage from Pixabay &amp; Pexels
                   <span className="rounded-full bg-surface-3 px-2 py-0.5 text-[10px] font-medium normal-case text-slate-400">
                     {result.clips.length} clips
                   </span>
