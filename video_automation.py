@@ -41,6 +41,7 @@ from urllib.parse import urlparse
 
 import requests
 from edge_tts import Communicate
+from edge_tts.exceptions import NoAudioReceived
 from moviepy import AudioFileClip, CompositeVideoClip, VideoFileClip, concatenate_videoclips
 
 SCOPES = ["https://www.googleapis.com/auth/youtube.upload"]
@@ -52,6 +53,9 @@ DEFAULT_CLIENT_SECRETS = "client_secrets.json"
 DEFAULT_TOKEN_FILE = "token.pickle"
 TARGET_SIZE = (1280, 720)
 TARGET_FPS = 30
+# edge-tts occasionally returns no audio (rate limit / overloaded voice).
+TTS_MAX_ATTEMPTS = 3
+TTS_RETRY_DELAY_SECONDS = 5
 # Subtle cinematic push-in / pull-out (Ken Burns). Kept gentle on purpose.
 KEN_BURNS_ZOOM = 0.08
 REQUEST_TIMEOUT = 60
@@ -160,9 +164,10 @@ def synthesize_audio(script: str, voice: str, out_path: Path) -> tuple[Path, Pat
     """Generate the narration MP3 plus word-timed Urdu subtitles."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
     log(f"Generating narration with voice {voice!r}")
-    words: list[tuple[str, float, float]] = []
 
-    async def _run() -> None:
+    async def _stream_once() -> list[tuple[str, float, float]]:
+        """One TTS attempt: stream audio to disk and collect word timings."""
+        collected: list[tuple[str, float, float]] = []
         communicate = Communicate(script, voice, boundary="WordBoundary")
         with out_path.open("wb") as handle:
             async for chunk in communicate.stream():
@@ -175,9 +180,46 @@ def synthesize_audio(script: str, voice: str, out_path: Path) -> tuple[Path, Pat
                     # edge-tts reports timings in 100-nanosecond ticks.
                     offset = float(chunk.get("offset") or 0) / 1e7
                     duration = float(chunk.get("duration") or 0) / 1e7
-                    words.append((text, offset, offset + duration))
+                    collected.append((text, offset, offset + duration))
+        return collected
 
-    asyncio.run(_run())
+    async def _run() -> list[tuple[str, float, float]]:
+        for attempt in range(1, TTS_MAX_ATTEMPTS + 1):
+            # Never keep a partial file from a failed attempt.
+            out_path.unlink(missing_ok=True)
+            try:
+                words = await _stream_once()
+            except NoAudioReceived as exc:
+                if attempt == TTS_MAX_ATTEMPTS:
+                    out_path.unlink(missing_ok=True)
+                    raise RuntimeError(
+                        f"edge-tts returned no audio after {TTS_MAX_ATTEMPTS} attempts"
+                    ) from exc
+                log(
+                    f"WARNING: edge-tts attempt {attempt}/{TTS_MAX_ATTEMPTS} received no audio "
+                    f"({exc}); retrying in {TTS_RETRY_DELAY_SECONDS}s"
+                )
+                await asyncio.sleep(TTS_RETRY_DELAY_SECONDS)
+                continue
+
+            if out_path.exists() and out_path.stat().st_size > 0:
+                if attempt > 1:
+                    log(f"Narration succeeded on attempt {attempt}")
+                return words
+
+            # The stream ended without any audio: same temporary failure.
+            if attempt == TTS_MAX_ATTEMPTS:
+                break
+            log(
+                f"WARNING: edge-tts attempt {attempt}/{TTS_MAX_ATTEMPTS} produced no audio; "
+                f"retrying in {TTS_RETRY_DELAY_SECONDS}s"
+            )
+            await asyncio.sleep(TTS_RETRY_DELAY_SECONDS)
+
+        out_path.unlink(missing_ok=True)
+        raise RuntimeError(f"edge-tts did not produce audio after {TTS_MAX_ATTEMPTS} attempts")
+
+    words = asyncio.run(_run())
 
     if not out_path.exists() or out_path.stat().st_size == 0:
         raise RuntimeError("edge-tts did not produce an audio file.")
