@@ -39,17 +39,29 @@ jobs:
       # YOUTUBE_TOKEN_PICKLE_B64 (base64 of token.pickle, produced by one
       # local run of this script). Without them the render still runs and
       # the upload step exits with a warning.
+      #
+      # Python writes the files instead of the shell so line breaks that get
+      # added when the secret is copied on a phone cannot break the decode.
       - name: Restore YouTube credentials
         env:
           YOUTUBE_CLIENT_SECRETS: ${{ secrets.YOUTUBE_CLIENT_SECRETS }}
           YOUTUBE_TOKEN_PICKLE_B64: ${{ secrets.YOUTUBE_TOKEN_PICKLE_B64 }}
         run: |
-          if [ -n "$YOUTUBE_CLIENT_SECRETS" ]; then
-            printf '%s' "$YOUTUBE_CLIENT_SECRETS" > client_secrets.json
-          fi
-          if [ -n "$YOUTUBE_TOKEN_PICKLE_B64" ]; then
-            printf '%s' "$YOUTUBE_TOKEN_PICKLE_B64" | base64 -d > token.pickle
-          fi
+          python - <<'PY'
+          import base64
+          import os
+
+          client_secrets = os.environ.get("YOUTUBE_CLIENT_SECRETS", "").strip()
+          if client_secrets:
+              with open("client_secrets.json", "w", encoding="utf-8") as handle:
+                  handle.write(client_secrets + "\n")
+
+          # Drop any whitespace/newlines the copy added before decoding.
+          token_b64 = "".join(os.environ.get("YOUTUBE_TOKEN_PICKLE_B64", "").split())
+          if token_b64:
+              with open("token.pickle", "wb") as handle:
+                  handle.write(base64.b64decode(token_b64))
+          PY
 
       # input.json is the payload downloaded from the app's My Videos page.
       - name: Render and upload video
