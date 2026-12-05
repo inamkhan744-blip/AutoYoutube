@@ -588,6 +588,14 @@ def _crossfade(clips: list[VideoFileClip]) -> VideoFileClip:
     if len(clips) == 1:
         return clips[0]
 
+    # Very short shots (a 1s b-roll clip, say) would otherwise make the
+    # timeline step backwards and collapse the sequence.
+    min_length = CROSSFADE_SECONDS * 2
+    clips = [
+        clip if float(clip.duration or 0) >= min_length else clip.with_duration(min_length)
+        for clip in clips
+    ]
+
     total = sum(float(clip.duration or 0) for clip in clips) - CROSSFADE_SECONDS * (len(clips) - 1)
     timeline = 0.0
     placed = []
@@ -1300,7 +1308,7 @@ def main(argv: list[str] | None = None) -> int:
             Path(args.token),
             thumbnail_path,
         )
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, RuntimeError) as exc:
         log(f"WARNING: {exc}")
         log("Video rendered but not uploaded.")
         return 1
@@ -1328,6 +1336,8 @@ def main(argv: list[str] | None = None) -> int:
         log(f"WARNING: could not write the upload result ({exc})")
 
     log(f"Uploaded: https://youtu.be/{video_id}")
+    # Return an exit code, never the video id: sys.exit() treats a string as an
+    # error message and would mark a successful upload as a failed run.
     return 0
 
 

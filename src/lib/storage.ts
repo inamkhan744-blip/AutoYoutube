@@ -374,41 +374,46 @@ export function replaceVideo(video: StoredVideo): boolean {
   return saveVideos(loadVideos().map((v) => (v.id === video.id ? video : v)));
 }
 
-export function updateVideoStatus(id: string, status: VideoStatus): void {
+export function updateVideoStatus(id: string, status: VideoStatus): boolean {
   const videos = loadVideos().map((v) => (v.id === id ? { ...v, status } : v));
-  saveVideos(videos);
+  return saveVideos(videos);
 }
 
-export function updateVideoClips(id: string, clips: Clip[]): void {
+export function updateVideoClips(id: string, clips: Clip[]): boolean {
   const videos = loadVideos().map((v) => (v.id === id ? { ...v, clips } : v));
-  saveVideos(videos);
+  return saveVideos(videos);
 }
 
-export function updateVideoThumbnail(id: string, thumbnailUrl: string): void {
+export function updateVideoThumbnail(id: string, thumbnailUrl: string): boolean {
   const videos = loadVideos().map((v) => (v.id === id ? { ...v, thumbnailUrl } : v));
-  saveVideos(videos);
+  return saveVideos(videos);
 }
 
 export function updateVideoScript(
   id: string,
   patch: Partial<Pick<StoredVideo, 'script' | 'youtubeTitle' | 'description' | 'tags' | 'thumbText'>>,
-): void {
+): boolean {
   const videos = loadVideos().map((v) => (v.id === id ? { ...v, ...patch } : v));
-  saveVideos(videos);
+  return saveVideos(videos);
 }
 
-export function toggleVideoFavorite(id: string): void {
+export function toggleVideoFavorite(id: string): boolean {
   const videos = loadVideos().map((v) => (v.id === id ? { ...v, favorite: !v.favorite } : v));
-  saveVideos(videos);
+  return saveVideos(videos);
 }
 
-export function updateVideoNotes(id: string, notes: string): void {
+export function updateVideoNotes(id: string, notes: string): boolean {
   const videos = loadVideos().map((v) => (v.id === id ? { ...v, notes } : v));
-  saveVideos(videos);
+  return saveVideos(videos);
 }
 
-export function updateVideoVisualStyle(id: string, visualStyle: VisualStyle): void {
-  saveVideos(loadVideos().map((v) => (v.id === id ? { ...v, visualStyle } : v)));
+export function updateVideoVisualStyle(id: string, visualStyle: VisualStyle): boolean {
+  return saveVideos(loadVideos().map((v) => (v.id === id ? { ...v, visualStyle } : v)));
+}
+
+/** Remove one video from the library (frees browser storage). */
+export function deleteVideo(id: string): boolean {
+  return saveVideos(loadVideos().filter((v) => v.id !== id));
 }
 
 export function duplicateVideo(id: string): StoredVideo | null {

@@ -21,8 +21,9 @@ import {
   Copy as CopyIcon,
   Image as ImageIcon,
   Wand2,
+  Trash2,
 } from 'lucide-react';
-import { loadVideos, loadSettings, saveVideos, trackUsage, duplicateVideo, toggleVideoFavorite, updateVideoNotes, updateVideoScript, updateVideoThumbnail } from '@/lib/storage';
+import { loadVideos, loadSettings, saveVideos, trackUsage, duplicateVideo, deleteVideo, toggleVideoFavorite, updateVideoNotes, updateVideoScript, updateVideoThumbnail } from '@/lib/storage';
 import type { StoredVideo, VideoStatus } from '@/lib/storage';
 import { parseRepo, commitFile, triggerWorkflow, listRecentRuns, getRun, getRunJobs, computeRunProgress, renderStatusToVideoStatus, getFileText } from '@/lib/github';
 import { StatusBadge } from '@/components/ui';
@@ -192,7 +193,9 @@ export function MyVideos() {
 
   const patchVideo = useCallback((id: string, patch: Partial<StoredVideo>) => {
     const videos = loadVideos().map((v) => (v.id === id ? { ...v, ...patch } : v));
-    saveVideos(videos);
+    if (!saveVideos(videos)) {
+      setMessage('Browser storage is full, so the latest status could not be saved. Delete a video to free space.');
+    }
     setVideos(videos);
   }, []);
 
@@ -280,6 +283,12 @@ export function MyVideos() {
     }
     if (!settings.githubToken.trim()) {
       setMessage('Add a GitHub personal access token in Settings first.');
+      return;
+    }
+    if (video.clips.length === 0 && !settings.aiScenesEnabled) {
+      setMessage(
+        'This video has no footage clips and AI Scene Visuals are off, so the render would fail. Turn on AI Scene Visuals in Settings, or regenerate the video.',
+      );
       return;
     }
     setRenderingId(video.id);
@@ -505,10 +514,9 @@ export function MyVideos() {
       // Editing a template only previews it; the saved thumbnail is replaced
       // when the user presses Save, so opening the editor never overwrites it.
       if (persist) {
-        try {
-          updateVideoThumbnail(video.id, dataUrl);
+        if (updateVideoThumbnail(video.id, dataUrl)) {
           setVideos(loadVideos());
-        } catch {
+        } else {
           setMessage('Thumbnail built, but browser storage is full - use Download JPG instead.');
         }
       }
@@ -544,7 +552,7 @@ export function MyVideos() {
           template: 'banner',
           background: pickBackground({ style: v.visualStyle, niche: v.niche, title: `${hook} ${v.title}` }),
         });
-        updateVideoThumbnail(v.id, dataUrl);
+        if (!updateVideoThumbnail(v.id, dataUrl)) break;
         made += 1;
       } catch {
         // Storage full or canvas failed: report what actually got made.
@@ -740,7 +748,12 @@ export function MyVideos() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => { toggleVideoFavorite(v.id); setVideos(loadVideos()); }}
+                      onClick={() => {
+                        if (!toggleVideoFavorite(v.id)) {
+                          setMessage('Browser storage is full, so the favorite could not be saved.');
+                        }
+                        setVideos(loadVideos());
+                      }}
                       className="btn-ghost !py-1.5 !px-2 text-xs"
                       title="Toggle favorite"
                     >
@@ -836,6 +849,22 @@ export function MyVideos() {
                     <button className="btn-ghost !py-1.5 !px-3 text-xs" onClick={() => downloadPayload(v)}>
                       <Download className="h-3.5 w-3.5" /> Payload JSON
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!window.confirm(`Delete "${v.title}"? This cannot be undone.`)) return;
+                        if (deleteVideo(v.id)) {
+                          setVideos(loadVideos());
+                          setMessage('Video deleted. You can free space this way when storage is full.');
+                        } else {
+                          setMessage('Could not delete the video - browser storage refused the write.');
+                        }
+                      }}
+                      className="btn-ghost !py-1.5 !px-2 text-xs hover:!text-rose-300"
+                      title="Delete video"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
                   </div>
                 </td>
               </tr>
@@ -910,6 +939,22 @@ export function MyVideos() {
               )}
               <button className="btn-ghost !py-1.5 !px-3 text-xs" onClick={() => downloadPayload(v)}>
                 <Download className="h-3.5 w-3.5" /> Payload JSON
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!window.confirm(`Delete "${v.title}"? This cannot be undone.`)) return;
+                  if (deleteVideo(v.id)) {
+                    setVideos(loadVideos());
+                    setMessage('Video deleted.');
+                  } else {
+                    setMessage('Could not delete the video - browser storage refused the write.');
+                  }
+                }}
+                className="btn-ghost !py-1.5 !px-2 text-xs hover:!text-rose-300"
+                aria-label="Delete video"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
               </button>
             </div>
           </div>
@@ -1016,9 +1061,14 @@ export function MyVideos() {
                 <button
                   type="button"
                   onClick={() => {
-                    if (thumbPreview) updateVideoThumbnail(v.id, thumbPreview);
-                    if (thumbText.trim()) updateVideoScript(v.id, { thumbText: thumbText.trim() });
+                    const savedThumb = thumbPreview ? updateVideoThumbnail(v.id, thumbPreview) : true;
+                    const savedText = thumbText.trim()
+                      ? updateVideoScript(v.id, { thumbText: thumbText.trim() })
+                      : true;
                     setVideos(loadVideos());
+                    if (!savedThumb || !savedText) {
+                      setMessage('Browser storage is full, so the thumbnail could not be saved - use Download JPG instead.');
+                    }
                     setThumbVideoId(null);
                   }}
                   className="btn-primary !py-1.5 !px-3 text-xs"

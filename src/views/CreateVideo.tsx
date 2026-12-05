@@ -165,6 +165,12 @@ export function CreateVideo() {
     if (!title.trim() || running) return;
     setError('');
     setResult(null);
+    setApplyMsg('');
+    if (!regenerate) {
+      // A new video starts clean instead of showing the previous preview.
+      setThumbPreview('');
+      setOrderedClips([]);
+    }
 
     const settings = loadSettings();
     if (!settings.geminiKey || !settings.pixabayKey) {
@@ -255,12 +261,8 @@ export function CreateVideo() {
         background: pickBackground({ style: visualStyle, niche, title: titleText }),
       });
       setThumbPreview(dataUrl);
-      if (videoId) {
-        try {
-          updateVideoThumbnail(videoId, dataUrl);
-        } catch {
-          setApplyMsg('Thumbnail built, but browser storage is full - download it instead.');
-        }
+      if (videoId && !updateVideoThumbnail(videoId, dataUrl)) {
+        setApplyMsg('Thumbnail built, but browser storage is full - download it instead.');
       }
     } catch {
       setApplyMsg('Could not build the thumbnail in this browser.');
@@ -273,7 +275,7 @@ export function CreateVideo() {
   const copyScript = async () => {
     if (!result) return;
     try {
-      await navigator.clipboard.writeText(result.script);
+      await navigator.clipboard.writeText(editScript.trim() || result.script);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -717,15 +719,15 @@ export function CreateVideo() {
                     type="button"
                     onClick={() => {
                       if (!savedVideoId) return;
-                      updateVideoScript(savedVideoId, {
+                      const saved = updateVideoScript(savedVideoId, {
                         youtubeTitle: editTitle.trim() || result?.youtubeTitle,
                         script: editScript.trim() || result?.script,
                         description: editDesc.trim(),
                         tags: editTags.split(',').map((t) => t.trim()).filter(Boolean),
                         thumbText: thumbText.trim() || result?.thumbnailText || '',
                       });
-                      setApplyMsg('Metadata saved.');
-                      window.setTimeout(() => setApplyMsg(''), 2000);
+                      setApplyMsg(saved ? 'Metadata saved.' : 'Browser storage is full - edits could not be saved.');
+                      window.setTimeout(() => setApplyMsg(''), saved ? 2000 : 5000);
                     }}
                     disabled={!savedVideoId}
                     className="btn-ghost !py-1.5 !px-3 text-xs"
@@ -744,9 +746,9 @@ export function CreateVideo() {
                     type="button"
                     onClick={() => {
                       if (!savedVideoId) return;
-                      updateVideoClips(savedVideoId, orderedClips);
-                      setApplyMsg('Clip order saved.');
-                      window.setTimeout(() => setApplyMsg(''), 2000);
+                      const saved = updateVideoClips(savedVideoId, orderedClips);
+                      setApplyMsg(saved ? 'Clip order saved.' : 'Browser storage is full - clip order could not be saved.');
+                      window.setTimeout(() => setApplyMsg(''), saved ? 2000 : 5000);
                     }}
                     disabled={!savedVideoId}
                     className="btn-ghost !py-1.5 !px-3 text-xs"
@@ -862,10 +864,16 @@ export function CreateVideo() {
                       disabled={!thumbPreview || !savedVideoId}
                       onClick={() => {
                         if (!savedVideoId || !thumbPreview) return;
-                        updateVideoThumbnail(savedVideoId, thumbPreview);
-                        if (thumbText.trim()) updateVideoScript(savedVideoId, { thumbText: thumbText.trim() });
-                        setApplyMsg('Thumbnail saved to the video.');
-                        window.setTimeout(() => setApplyMsg(''), 2500);
+                        const savedThumb = updateVideoThumbnail(savedVideoId, thumbPreview);
+                        const savedText = thumbText.trim()
+                          ? updateVideoScript(savedVideoId, { thumbText: thumbText.trim() })
+                          : true;
+                        setApplyMsg(
+                          savedThumb && savedText
+                            ? 'Thumbnail saved to the video.'
+                            : 'Browser storage is full - download the image instead.',
+                        );
+                        window.setTimeout(() => setApplyMsg(''), savedThumb && savedText ? 2500 : 5000);
                       }}
                       className="btn-ghost !py-1.5 !px-3 text-xs disabled:opacity-40"
                     >

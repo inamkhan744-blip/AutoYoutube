@@ -51,6 +51,28 @@ function buildScriptPrompt(niche: string, visualStyle?: string): string {
   );
 }
 
+/**
+ * Recover the narration when Gemini returns truncated or slightly broken JSON.
+ * Without this the raw JSON text would be saved as the script and rendered
+ * into the video.
+ */
+function looseScript(text: string): string {
+  const match = text.match(/"script"\s*:\s*"((?:\\.|[^"\\])*)"/);
+  if (match) {
+    try {
+      return JSON.parse(`"${match[1]}"`) as string;
+    } catch {
+      return match[1];
+    }
+  }
+  return text
+    .replace(/^\s*```(?:json)?\s*/i, '')
+    .replace(/```\s*$/, '')
+    .replace(/^\s*\{\s*"script"\s*:\s*"?/, '')
+    .replace(/"\s*,\s*"(?:youtubeTitle|thumbnailText|description|tags|keywords)"[\s\S]*$/, '')
+    .trim();
+}
+
 function fallbackKeywords(niche: string): string[] {
   if (/islam|muslim|quran|hadith|prophet|sahaba|anbiya/i.test(niche)) {
     return ['mosque', 'desert', 'night sky', 'stars', 'old books', 'arabic calligraphy', 'praying hands', 'clouds'];
@@ -160,7 +182,7 @@ export async function generateScriptVideo(opts: {
   try {
     parsed = JSON.parse(rawText);
   } catch {
-    parsed = { script: rawText, keywords: [] };
+    parsed = { script: looseScript(rawText), keywords: [] };
   }
 
   const script = cleanScript(parsed.script) || cleanScript(rawText) || rawText.trim();

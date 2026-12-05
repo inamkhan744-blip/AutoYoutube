@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { Sidebar, MobileHeader } from '@/components/Sidebar';
 import type { ViewId } from '@/components/Sidebar';
 import { Dashboard } from '@/views/Dashboard';
@@ -23,11 +24,14 @@ function App() {
       <div className="lg:pl-60">
         <MobileHeader onOpen={() => setMobileOpen(true)} />
         <main className="mx-auto max-w-7xl px-4 py-7 sm:px-6 lg:px-10 lg:py-10">
-          {view === 'dashboard' && <Dashboard />}
-          {view === 'create' && <CreateVideo />}
-          {view === 'schedule' && <Schedule onNavigate={setView} />}
-          {view === 'videos' && <MyVideos />}
-          {view === 'settings' && <Settings />}
+          {/* Keyed by view so an error in one page resets on navigation. */}
+          <ErrorBoundary key={view}>
+            {view === 'dashboard' && <Dashboard />}
+            {view === 'create' && <CreateVideo />}
+            {view === 'schedule' && <Schedule onNavigate={setView} />}
+            {view === 'videos' && <MyVideos />}
+            {view === 'settings' && <Settings />}
+          </ErrorBoundary>
         </main>
       </div>
     </div>

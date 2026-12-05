@@ -409,7 +409,8 @@ export async function buildThumbnail(options: ThumbnailOptions): Promise<string>
     ctx.lineWidth = 6;
     roundRect(ctx, 40, 40, W - 80, H - 80, 20);
     ctx.stroke();
-    const startY = H - blockHeight - 70 + fitted.lineHeight / 2;
+    // Keep the title clear of the badge drawn at the bottom-left corner.
+    const startY = H - blockHeight - 130 + fitted.lineHeight / 2;
     drawLines(
       ctx,
       fitted.lines,
