@@ -256,6 +256,7 @@ export function MyVideos() {
         voiceId: video.voice,
         aspectRatio: video.aspectRatio,
         visualStyle: video.visualStyle,
+        niche: video.niche,
         videoUrls: video.clips.map((c) => c.url),
         thumbnailUrl: video.thumbnailUrl,
         musicEnabled: s.musicEnabled,
@@ -270,6 +271,7 @@ export function MyVideos() {
         renderQuality: s.renderQuality,
         watermarkEnabled: s.watermarkEnabled,
         watermarkText: s.watermarkText,
+        aiScenes: s.aiScenesEnabled,
       };
       const startedAt = new Date().toISOString();
       await commitFile(
@@ -401,6 +403,7 @@ export function MyVideos() {
       voiceId: video.voice,
       aspectRatio: video.aspectRatio,
       visualStyle: video.visualStyle,
+      niche: video.niche,
       videoUrls: video.clips.map((clip) => clip.url),
       thumbnailUrl: video.thumbnailUrl,
       musicEnabled: s.musicEnabled,
@@ -415,6 +418,7 @@ export function MyVideos() {
       renderQuality: s.renderQuality,
       watermarkEnabled: s.watermarkEnabled,
       watermarkText: s.watermarkText,
+      aiScenes: s.aiScenesEnabled,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);

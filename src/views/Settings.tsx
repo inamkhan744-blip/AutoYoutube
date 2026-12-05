@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { Clock, Check, Zap, AlertTriangle, Cpu, RefreshCw, Loader2, Cloud, Link2, Mic, Palette } from 'lucide-react';
+import { Clock, Check, Zap, AlertTriangle, Cpu, RefreshCw, Loader2, Cloud, Link2, Mic, Palette, Sparkles } from 'lucide-react';
 import { parseRepo, getRepoInfo } from '@/lib/github';
 import { Toggle } from '@/components/ui';
 import { loadSettings, saveSettings, GEMINI_MODELS, EDGE_TTS_VOICES, loadUsage } from '@/lib/storage';
@@ -489,6 +489,31 @@ export function Settings() {
             />
           </div>
         </div>
+      </section>
+
+      {/* AI scene visuals */}
+      <section className="card p-6">
+        <div className="mb-5 flex items-center gap-3">
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-500/20 bg-emerald-500/10">
+            <Sparkles className="h-[18px] w-[18px] text-emerald-400" />
+          </span>
+          <div>
+            <h2 className="text-sm font-semibold text-white">AI Scene Visuals</h2>
+            <p className="text-xs text-slate-500">A generated image for every beat of the script, turned into moving film shots by the renderer.</p>
+          </div>
+        </div>
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <span className="text-sm text-slate-300">Use AI scenes instead of stock clips</span>
+            <p className="mt-0.5 text-xs text-slate-500">Free with your Gemini key. The visual style above decides the look.</p>
+          </div>
+          <Toggle enabled={settings.aiScenesEnabled} onChange={(v) => set('aiScenesEnabled', v)} label="AI scene visuals" />
+        </div>
+        <p className="mt-4 text-xs text-slate-500">
+          The cloud renderer creates one image per script beat, then adds a slow camera move, crossfades and the style grade,
+          so a long video looks like an AI-made film. It adds a few minutes per render; disabling it uses the stock clips again.
+          Images use your free Gemini key, so add the same key to the repository as the <span className="font-mono text-slate-400">GEMINI_API_KEY</span> Actions secret.
+        </p>
       </section>
 
       {/* Render quality */}

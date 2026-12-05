@@ -35,10 +35,11 @@ import pickle
 import shutil
 import subprocess
 import sys
+import time
 from math import ceil
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote, urlencode, urlparse
 
 import requests
 from edge_tts import Communicate
@@ -47,6 +48,7 @@ from moviepy import (
     AudioFileClip,
     CompositeAudioClip,
     CompositeVideoClip,
+    ImageClip,
     VideoFileClip,
     concatenate_audioclips,
     concatenate_videoclips,
@@ -96,6 +98,37 @@ STYLE_GRADES = {
     "horror": "eq=contrast=1.2:saturation=0.75:brightness=-0.04,colorbalance=bs=0.08:rs=-0.05,vignette=PI/4.5",
 }
 DEFAULT_VISUAL_STYLE = "cinematic"
+
+# ---------------------------------------------------------------------------
+# AI scene visuals: one generated still per script beat, turned into a moving
+# shot by the Ken Burns pass. Images come from Gemini's free image model using
+# the same free API key the app already uses (Actions secret GEMINI_API_KEY),
+# so the whole pipeline still costs nothing. A free Pollinations token is
+# accepted as a second, optional provider.
+# ---------------------------------------------------------------------------
+GEMINI_IMAGE_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+GEMINI_IMAGE_MODELS = ("gemini-2.5-flash-image", "gemini-2.0-flash-preview-image-generation")
+AI_IMAGE_ENDPOINT = "https://image.pollinations.ai/prompt/{prompt}"
+AI_IMAGE_MODEL = "flux"
+AI_SCENE_MAX = 48
+AI_SCENE_WORDS = 20
+AI_SCENE_ATTEMPTS = 3
+AI_SCENE_RETRY_DELAY = 6
+AI_SCENE_PAUSE = 1.0
+# Look of the generated stills, per visual style chosen in the app.
+SCENE_IMAGE_STYLES = {
+    "cinematic": "cinematic film still, anamorphic lens, volumetric light, subtle film grain, 35mm, photorealistic, highly detailed",
+    "documentary": "documentary photograph, natural light, real location, editorial detail, photorealistic",
+    "cartoon3d": "3D animated movie still, Pixar style, soft global illumination, expressive characters, bright vibrant colours",
+    "action": "epic action film still, dramatic rim light, dust in the air, wide heroic framing, non-graphic",
+    "anime": "anime key visual, cel shaded, dramatic sky, detailed painted background, studio quality",
+    "devotional": "serene devotional still, soft golden light, mist, calm spiritual atmosphere, respectful",
+    "vintage": "vintage 35mm film still, faded warm tones, slight grain and halation, 1970s colour",
+    "noir": "film noir still, high contrast black and white, hard shadows, rainy night",
+    "tech": "futuristic technology still, neon rim light, clean sci-fi set, cinematic depth",
+    "nature": "nature documentary still, golden hour, ultra detailed landscape, epic scale",
+    "horror": "horror film still, moonlight, fog, unsettling long shadows, desaturated, cinematic",
+}
 
 
 def style_grade_for(visual_style: Any) -> str:
@@ -152,8 +185,12 @@ def load_payload(path: Path) -> dict[str, Any]:
         raise SystemExit(f"{path} is missing required field(s): {', '.join(missing)}")
 
     urls = payload.get("videoUrls")
-    if not isinstance(urls, list) or not urls:
-        raise SystemExit("videoUrls must be a non-empty list of video URLs.")
+    if payload.get("aiScenes"):
+        # AI scene mode builds the film from generated stills, so stock clips
+        # are optional and act as a fallback if image generation fails.
+        payload["videoUrls"] = urls if isinstance(urls, list) else []
+    elif not isinstance(urls, list) or not urls:
+        raise SystemExit("videoUrls must be a non-empty list of video URLs (or set aiScenes for AI visuals).")
 
     payload.setdefault("description", "")
     payload.setdefault("tags", [])
@@ -336,11 +373,153 @@ def synthesize_audio(
     return out_path, srt_path
 
 
-def download_file(url: str, dest: Path, session: requests.Session | None = None) -> Path:
+def _looks_like_image(path: Path) -> bool:
+    """Reject HTML/JSON error pages saved with an image name."""
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(12)
+    except OSError:
+        return False
+    return head.startswith(b"\xff\xd8") or head.startswith(b"\x89PNG") or head[:4] == b"RIFF"
+
+
+def scene_prompts_for(script: str, niche: str, visual_style: Any) -> list[str]:
+    """Turn the narration into one image prompt per visual beat."""
+    words = str(script or "").split()
+    if not words:
+        return []
+
+    style_key = str(visual_style or "").strip().lower()
+    style_hint = SCENE_IMAGE_STYLES.get(style_key, SCENE_IMAGE_STYLES[DEFAULT_VISUAL_STYLE])
+    subject = " ".join(str(niche or "").split())[:90].strip() or "cinematic storytelling"
+
+    chunks = [words[index : index + AI_SCENE_WORDS] for index in range(0, len(words), AI_SCENE_WORDS)]
+    if len(chunks) > AI_SCENE_MAX:
+        # Keep the whole narration covered instead of dropping the ending.
+        step = ceil(len(chunks) / AI_SCENE_MAX)
+        chunks = [sum(chunks[index : index + step], []) for index in range(0, len(chunks), step)][:AI_SCENE_MAX]
+
+    prompts: list[str] = []
+    for chunk in chunks:
+        beat = " ".join(chunk).strip().strip("\u060c\u06d4\u061f.,;:!?\u2018\u2019\u201c\u201d\"'")
+        if not beat:
+            continue
+        prompts.append(f"{subject}, {beat}, {style_hint}, vertical-friendly composition, no text, no watermark, no logo")
+    return prompts
+
+
+def _gemini_scene_image(prompt: str, dest: Path, aspect_ratio: str, api_key: str) -> Path:
+    """Render one still with Gemini's image model (free tier)."""
+    ratio = "9:16" if str(aspect_ratio).strip() == "9:16" else "16:9"
+    body: dict[str, Any] = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "responseModalities": ["TEXT", "IMAGE"],
+            "imageConfig": {"aspectRatio": ratio},
+        },
+    }
+    models = [os.getenv("GEMINI_IMAGE_MODEL", "").strip()]
+    models += [model for model in GEMINI_IMAGE_MODELS if model != models[0]]
+
+    last_error = "unknown error"
+    for model in [name for name in models if name]:
+        url = GEMINI_IMAGE_ENDPOINT.format(model=model)
+        for attempt in (1, 2):
+            response = requests.post(
+                url,
+                params={"key": api_key},
+                json=body,
+                timeout=REQUEST_TIMEOUT * 2,
+                headers=REQUEST_HEADERS,
+            )
+            if response.status_code == 400 and attempt == 1 and "imageConfig" in body["generationConfig"]:
+                # Older image models reject imageConfig; retry without it.
+                body["generationConfig"].pop("imageConfig", None)
+                continue
+            if response.status_code >= 400:
+                last_error = f"{model}: HTTP {response.status_code} {response.text[:160]}"
+                break
+
+            for candidate in response.json().get("candidates", []):
+                for part in (candidate.get("content") or {}).get("parts", []):
+                    inline = part.get("inlineData") or part.get("inline_data") or {}
+                    data = inline.get("data")
+                    if data:
+                        dest.write_bytes(base64.b64decode(data))
+                        return dest
+            last_error = f"{model}: response had no image"
+            break
+
+    raise RuntimeError(last_error)
+
+
+def generate_scene_images(
+    prompts: list[str],
+    directory: Path,
+    aspect_ratio: str = "16:9",
+    seed_base: int = 7,
+) -> list[Path]:
+    """Generate one still per prompt with a free image provider."""
+    directory.mkdir(parents=True, exist_ok=True)
+    width, height = target_size_for(aspect_ratio)
+    session = requests.Session()
+    paths: list[Path] = []
+
+    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+    pollinations_token = os.getenv("POLLINATIONS_TOKEN", "").strip()
+    if not gemini_key and not pollinations_token:
+        log(
+            "WARNING: AI scenes need GEMINI_API_KEY (free) or POLLINATIONS_TOKEN."
+            " Add the secret in the repository settings to enable them."
+        )
+        return []
+
+    for index, prompt in enumerate(prompts):
+        dest = directory / f"scene_{index:02d}.jpg"
+        params = urlencode(
+            {
+                "width": width,
+                "height": height,
+                "model": AI_IMAGE_MODEL,
+                "nologo": "true",
+                "seed": seed_base + index,
+            }
+        )
+        url = f"{AI_IMAGE_ENDPOINT.format(prompt=quote(prompt, safe=''))}?{params}"
+
+        for attempt in range(1, AI_SCENE_ATTEMPTS + 1):
+            try:
+                if gemini_key:
+                    _gemini_scene_image(prompt, dest, aspect_ratio, gemini_key)
+                else:
+                    download_file(url, dest, session, {"Authorization": f"Bearer {pollinations_token}"})
+                if not _looks_like_image(dest):
+                    raise RuntimeError("endpoint returned something that is not an image")
+            except (requests.RequestException, RuntimeError) as exc:
+                log(f"WARNING: scene {index + 1}/{len(prompts)} failed (attempt {attempt}/{AI_SCENE_ATTEMPTS}): {exc}")
+                dest.unlink(missing_ok=True)
+                if attempt < AI_SCENE_ATTEMPTS:
+                    time.sleep(AI_SCENE_RETRY_DELAY)
+                continue
+            log(f"Generated scene {len(paths) + 1}/{len(prompts)}")
+            paths.append(dest)
+            break
+        time.sleep(AI_SCENE_PAUSE)
+
+    return paths
+
+
+def download_file(
+    url: str,
+    dest: Path,
+    session: requests.Session | None = None,
+    extra_headers: dict[str, str] | None = None,
+) -> Path:
     """Stream a URL to disk."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     client = session or requests
-    with client.get(url, stream=True, timeout=REQUEST_TIMEOUT, headers=REQUEST_HEADERS) as response:
+    headers = {**REQUEST_HEADERS, **(extra_headers or {})}
+    with client.get(url, stream=True, timeout=REQUEST_TIMEOUT, headers=headers) as response:
         response.raise_for_status()
         with dest.open("wb") as handle:
             for chunk in response.iter_content(chunk_size=1 << 15):
@@ -407,12 +586,27 @@ def _crossfade(clips: list[VideoFileClip]) -> VideoFileClip:
 
 
 def _ken_burns(clip: VideoFileClip, index: int) -> VideoFileClip:
-    """Add a slow alternating zoom, rendered inside a fixed 1920x1080 canvas."""
+    """Add a slow camera move (zoom or pan) inside a fixed target-size canvas."""
     duration = float(clip.duration or 0)
     if duration <= 0:
         return clip
 
-    # Even clips zoom in, odd clips zoom out, so the sequence never feels static.
+    # Every third shot pans sideways so a run of stills never feels like a
+    # slideshow; the others push in or pull out.
+    if index % 3 == 2:
+        pan_zoom = 1.0 + KEN_BURNS_ZOOM
+        zoomed = clip.resized(pan_zoom)
+        travel = max(0.0, float(zoomed.w) - float(TARGET_SIZE[0]))
+        pan_left = index % 6 == 2
+
+        def position(t: float):
+            progress = min(max(t / duration, 0.0), 1.0)
+            offset = travel * (progress if pan_left else 1.0 - progress)
+            return (-offset, "center")
+
+        return CompositeVideoClip([zoomed.with_position(position)], size=TARGET_SIZE).with_duration(duration)
+
+    # Even clips zoom in, odd clips zoom out.
     if index % 2 == 0:
         start, end = 1.0, 1.0 + KEN_BURNS_ZOOM
     else:
@@ -434,6 +628,7 @@ def build_video(
     music_path: Path | None = None,
     music_volume: float = 0.15,
     quality: str = "balanced",
+    image_paths: list[Path] | None = None,
 ) -> Path:
     """Stitch clips to the narration length and mux the narration on top."""
     global TARGET_SIZE
@@ -449,14 +644,27 @@ def build_video(
     final = None
     music_clip = None
     try:
-        for path in clip_paths:
-            clip = VideoFileClip(str(path))
-            if clip.duration and clip.duration > 0:
-                sources.append(_ken_burns(_fit_to_frame(clip).without_audio(), len(sources)))
-            else:
-                clip.close()
+        if image_paths:
+            # Spread the stills across the narration so nothing has to repeat.
+            per_shot = narration_length / max(1, len(image_paths))
+            per_shot = min(max(per_shot + CROSSFADE_SECONDS * 0.8, 4.0), 12.0)
+            log(f"Animating {len(image_paths)} AI scene(s) at ~{per_shot:.1f}s each")
+            for path in image_paths:
+                try:
+                    still = ImageClip(str(path)).with_duration(per_shot)
+                except Exception as exc:  # pragma: no cover - corrupt image
+                    log(f"WARNING: skipping scene image {path.name} ({exc})")
+                    continue
+                sources.append(_ken_burns(_fit_to_frame(still), len(sources)))
+        else:
+            for path in clip_paths:
+                clip = VideoFileClip(str(path))
+                if clip.duration and clip.duration > 0:
+                    sources.append(_ken_burns(_fit_to_frame(clip).without_audio(), len(sources)))
+                else:
+                    clip.close()
         if not sources:
-            raise RuntimeError("None of the downloaded clips could be decoded.")
+            raise RuntimeError("None of the downloaded clips or scene images could be decoded.")
 
         sequence = _crossfade(sources)
         if not sequence.duration or sequence.duration <= 0:
@@ -850,7 +1058,22 @@ def main(argv: list[str] | None = None) -> int:
         pitch=_pitch_value(payload.get("speechPitch")),
     )
     audio_path = normalize_loudness(audio_path, build_dir / "narration_norm.mp3")
-    clip_paths = download_videos([str(url) for url in payload["videoUrls"]], build_dir / "clips")
+    image_paths: list[Path] = []
+    if payload.get("aiScenes"):
+        prompts = [str(item).strip() for item in (payload.get("scenePrompts") or []) if str(item).strip()]
+        if not prompts:
+            prompts = scene_prompts_for(script, str(payload.get("niche") or ""), payload.get("visualStyle"))
+        if prompts:
+            log(f"Generating {len(prompts)} AI scene image(s) with the free Gemini image model")
+            image_paths = generate_scene_images(prompts, build_dir / "scenes", aspect_ratio)
+        if not image_paths:
+            log("WARNING: AI scene images unavailable, falling back to stock clips")
+
+    clip_paths: list[Path] = []
+    if image_paths:
+        log(f"Rendering from {len(image_paths)} AI scene image(s)")
+    else:
+        clip_paths = download_videos([str(url) for url in (payload.get("videoUrls") or [])], build_dir / "clips")
     thumbnail_path = download_thumbnail(str(payload.get("thumbnailUrl") or ""), build_dir)
 
     music_path = None
@@ -872,6 +1095,7 @@ def main(argv: list[str] | None = None) -> int:
         music_path=music_path,
         music_volume=float(payload.get("musicVolume") or 0.15),
         quality=quality,
+        image_paths=image_paths,
     )
     font_path = ensure_urdu_font(build_dir / "fonts")
     watermark_text = str(payload.get("watermarkText") or "") if payload.get("watermarkEnabled") else ""

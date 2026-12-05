@@ -66,10 +66,17 @@ jobs:
           PY
 
       # input.json is the payload downloaded from the app's My Videos page.
+      #
+      # GEMINI_API_KEY enables the free AI scene visuals (one image per script
+      # beat). Use the same free key the app already uses; add it under
+      # Settings -> Secrets and variables -> Actions. Without it, AI scenes are
+      # skipped and the stock clips are used instead.
       - name: Render and upload video
         env:
           INPUT_FILE: input.json
           OUTPUT_FILE: output/final_video.mp4
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          POLLINATIONS_TOKEN: ${{ secrets.POLLINATIONS_TOKEN }}
         run: python video_automation.py --input "$INPUT_FILE" --output "$OUTPUT_FILE" --privacy private
 
       - name: Upload rendered video artifact

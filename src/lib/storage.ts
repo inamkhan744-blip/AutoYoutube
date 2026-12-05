@@ -37,6 +37,9 @@ export interface AppSettings {
   speechPitch: number; // Hz offset, e.g. 0
   // Render speed / quality tradeoff
   renderQuality: 'fast' | 'balanced' | 'high';
+  // Build the film from free AI-generated stills (one per script beat)
+  // instead of stock footage. No API key needed.
+  aiScenesEnabled: boolean;
   // Channel branding burned into the video
   watermarkEnabled: boolean;
   watermarkText: string;
@@ -241,6 +244,7 @@ const defaultSettings: AppSettings = {
   speechRate: -8,
   speechPitch: 0,
   renderQuality: 'balanced',
+  aiScenesEnabled: false,
   watermarkEnabled: false,
   watermarkText: '',
 };
