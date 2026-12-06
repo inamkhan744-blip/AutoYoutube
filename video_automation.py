@@ -33,6 +33,7 @@ import json
 import math
 import os
 import pickle
+import re
 import shutil
 import subprocess
 import sys
@@ -287,6 +288,94 @@ def render_preset_for(quality: Any) -> tuple[str, str]:
     return RENDER_PRESETS.get(str(quality or "").strip().lower(), RENDER_PRESETS["balanced"])
 
 
+# ---------------------------------------------------------------------------
+# Urdu narration text preparation.
+#
+# edge-tts reads raw digits, English words and markdown characters literally,
+# which makes the Urdu narration sound broken. Expanding numbers into Urdu
+# words and stripping formatting gives the clean, even delivery of a Pakistani
+# news bulletin.
+# ---------------------------------------------------------------------------
+# Every number 0-99 in Urdu: the spoken forms are irregular, so a tens+ones
+# rule would say "چالیس سات" instead of "سینتالیس".
+_URDU_NUMBERS = (
+    "صفر ایک دو تین چار پانچ چھ سات آٹھ نو دس گیارہ بارہ تیرہ چودہ پندرہ سولہ سترہ اٹھارہ انیس "
+    "بیس اکیس بائیس تئیس چوبیس پچیس چھبیس ستائیس اٹھائیس انتیس "
+    "تیس اکتیس بتیس تینتیس چونتیس پینتیس چھتیس سینتیس اڑتیس انتالیس "
+    "چالیس اکتالیس بیالیس تینتالیس چوالیس پینتالیس چھیالیس سینتالیس اڑتالیس انچاس "
+    "پچاس اکاون باون ترپن چون پچپن چھپن ستاون اٹھاون انسٹھ "
+    "ساٹھ اکسٹھ باسٹھ ترسٹھ چونسٹھ پینسٹھ چھیاسٹھ سڑسٹھ اڑسٹھ انہتر "
+    "ستر اکہتر بہتر تہتر چوہتر پچہتر چھہتر ستتر اٹھہتر اناسی "
+    "اسی اکیاسی بیاسی تراسی چوراسی پچاسی چھیاسی ستاسی اٹھاسی نواسی "
+    "نوے اکانوے بانوے ترانوے چورانوے پچانوے چھیانوے ستانوے اٹھانوے ننانوے".split()
+)
+_URDU_DIGIT_TABLE = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+
+
+def _urdu_under_100(number: int) -> str:
+    return _URDU_NUMBERS[number]
+
+
+def _urdu_under_1000(number: int) -> str:
+    parts: list[str] = []
+    hundreds, rest = divmod(number, 100)
+    if hundreds:
+        parts.append(("" if hundreds == 1 else _URDU_NUMBERS[hundreds] + " ") + "سو")
+    if rest:
+        parts.append(_urdu_under_100(rest))
+    return " ".join(parts)
+
+
+def _urdu_int_words(number: int) -> str:
+    """Whole number as Urdu words, in the Pakistani reading style."""
+    if number == 0:
+        return _URDU_NUMBERS[0]
+    # Years read as "انیس سو سینتالیس", not "ایک ہزار نو سو ...".
+    if 1100 <= number <= 1999:
+        return "انیس سو " + _urdu_under_100(number - 1900)
+    parts: list[str] = []
+    for scale, name in ((10_000_000, "کروڑ"), (100_000, "لاکھ"), (1_000, "ہزار")):
+        count, number = divmod(number, scale)
+        if count:
+            parts.append(_urdu_under_1000(count) + " " + name)
+    if number:
+        parts.append(_urdu_under_1000(number))
+    return " ".join(parts)
+
+
+def _urdu_number_token(token: str) -> str:
+    """Convert one numeric token (digits, commas, decimals) to Urdu words."""
+    raw = token.replace(",", "")
+    if "." in raw:
+        whole, _, fraction = raw.partition(".")
+        if whole.isdigit() and fraction.isdigit() and whole:
+            decimals = " ".join(_URDU_NUMBERS[int(d)] for d in fraction[:4])
+            return _urdu_int_words(int(whole)) + " اعشاریہ " + decimals
+        return token
+    if not raw.isdigit():
+        return token
+    value = int(raw)
+    # Absurdly long numbers (ids, timestamps) are better left as they are.
+    if value > 9_999_999_999:
+        return token
+    return _urdu_int_words(value)
+
+
+def prepare_narration_text(text: str) -> str:
+    """Clean narration text so the Urdu TTS voice sounds natural and clear."""
+    cleaned = str(text or "").translate(_URDU_DIGIT_TABLE)
+    cleaned = cleaned.replace("&", " اور ").replace("+", " اور ").replace("%", " فیصد ")
+    # Markdown / brackets / control characters are not spoken content.
+    cleaned = re.sub(r"[*_#`~\[\]{}<>|\\]", " ", cleaned)
+    cleaned = re.sub(r"\d+(?:[.,]\d+)*", lambda m: _urdu_number_token(m.group(0)), cleaned)
+    # Latin words in an Urdu script are read out letter by letter.
+    if re.search(r"[A-Za-z]{2,}", cleaned):
+        log("WARNING: narration contains Latin words; the Urdu voice may mispronounce them")
+    cleaned = re.sub(r"[ \t\r\f\v]+", " ", cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
+
+
 def synthesize_audio(
     script: str,
     voice: str,
@@ -296,6 +385,9 @@ def synthesize_audio(
 ) -> tuple[Path, Path]:
     """Generate the narration MP3 plus word-timed Urdu subtitles."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    script = prepare_narration_text(script)
+    if not script:
+        raise RuntimeError("The narration script is empty after cleaning.")
     log(f"Generating narration with voice {voice!r} (rate {rate}, pitch {pitch})")
 
     async def _stream_once() -> list[tuple[str, float, float]]:

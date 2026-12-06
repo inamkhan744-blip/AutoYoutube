@@ -38,6 +38,14 @@ function buildScriptPrompt(niche: string, visualStyle?: string): string {
     '- The "script", "youtubeTitle", "description" and "tags" values must be written in natural, fluent Urdu using Urdu script.\n' +
     '- Never answer in English, even if the topic is given in English - express the topic in Urdu.\n' +
     '- The "keywords" value is the ONLY English field: they are Pixabay stock-footage search terms, so keep them short and in English.\n\n' +
+    'URDU CLARITY RULES (this is narrated by a text-to-speech voice, so it must sound like a clean Pakistani news bulletin):\n' +
+    '- Use standard, everyday Pakistani Urdu (the Urdu of PTV, Geo and ARY news bulletins). A school student and an older listener must both understand every sentence on the first hearing.\n' +
+    '- Prefer simple, common Urdu words. Avoid heavy Persian/Arabic vocabulary, avoid Hindi/Sanskrit words, and avoid English words completely. If a modern term has no common Urdu word, write the English word in Urdu script (for example موبائل, انٹرنیٹ) and explain it briefly.\n' +
+    '- Keep sentences short: one idea per sentence, about 8 to 15 words. Use ۔ ، ؟ correctly, and add a full stop after every complete thought so the narrator pauses naturally.\n' +
+    '- Write every number, date, year, percentage and currency amount in Urdu words, never as digits. Example: 1947 -> انیس سو سینتالیس, 20% -> بیس فیصد.\n' +
+    '- Write no Latin letters, no abbreviations, no brackets, no emojis, no bullet points, no markdown, no hashtags and no stage directions. Only plain narration paragraphs.\n' +
+    '- Address the listener politely with آپ, and name Islamic personalities with the proper honour (علیہ السلام / رضی اللہ عنہ / صلی اللہ علیہ وسلم) exactly once per mention so the narration stays respectful and clear.\n' +
+    '- Read every sentence aloud in your head before writing the next one; rewrite anything that sounds like a translation from English.\n\n' +
     'STRUCTURE: a strong hook in the first sentence, then sections that build the story, a clear takeaway, and a call to action to subscribe.\n\n' +
     'Also write the YouTube metadata for this video:\n' +
     '- a catchy, clickable Urdu title under 70 characters\n' +

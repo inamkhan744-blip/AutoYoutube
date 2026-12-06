@@ -212,11 +212,12 @@ const RETIRED_MODELS = ['gemini-1.5-flash', 'gemini-1.5-pro', 'gemini-1.0-pro'];
 
 // Edge-TTS voices used by the Python renderer.
 export const EDGE_TTS_VOICES = [
-  { id: 'ur-PK-AsadNeural', label: 'ur-PK-AsadNeural (Urdu Male)' },
-  { id: 'ur-PK-UzmaNeural', label: 'ur-PK-UzmaNeural (Urdu Female)' },
-  { id: 'ur-IN-GulNeural', label: 'ur-IN-GulNeural (Urdu India Female)' },
-  { id: 'en-US-ChristopherNeural', label: 'en-US-ChristopherNeural (US Male)' },
-  { id: 'en-GB-SoniaNeural', label: 'en-GB-SoniaNeural (UK Female)' },
+  { id: 'ur-PK-AsadNeural', label: 'Urdu Pakistan - Male, news anchor (Asad)' },
+  { id: 'ur-PK-UzmaNeural', label: 'Urdu Pakistan - Female, news anchor (Uzma)' },
+  { id: 'ur-IN-GulNeural', label: 'Urdu India - Female (Gul)' },
+  { id: 'ur-IN-SalmanNeural', label: 'Urdu India - Male (Salman)' },
+  { id: 'en-US-ChristopherNeural', label: 'English US - Male (Christopher)' },
+  { id: 'en-GB-SoniaNeural', label: 'English UK - Female (Sonia)' },
 ];
 
 export const DEFAULT_VOICE = 'ur-PK-AsadNeural';
@@ -395,6 +396,10 @@ export function toggleVideoFavorite(id: string): boolean {
 export function updateVideoNotes(id: string, notes: string): boolean {
   const videos = loadVideos().map((v) => (v.id === id ? { ...v, notes } : v));
   return saveVideos(videos);
+}
+
+export function updateVideoVoice(id: string, voice: string): boolean {
+  return saveVideos(loadVideos().map((v) => (v.id === id ? { ...v, voice } : v)));
 }
 
 export function updateVideoVisualStyle(id: string, visualStyle: VisualStyle): boolean {

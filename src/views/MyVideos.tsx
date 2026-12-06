@@ -23,7 +23,7 @@ import {
   Wand2,
   Trash2,
 } from 'lucide-react';
-import { loadVideos, loadSettings, saveVideos, trackUsage, duplicateVideo, deleteVideo, toggleVideoFavorite, updateVideoNotes, updateVideoScript, updateVideoThumbnail } from '@/lib/storage';
+import { loadVideos, loadSettings, saveVideos, trackUsage, duplicateVideo, deleteVideo, toggleVideoFavorite, updateVideoNotes, updateVideoScript, updateVideoThumbnail, updateVideoVoice, EDGE_TTS_VOICES } from '@/lib/storage';
 import type { StoredVideo, VideoStatus } from '@/lib/storage';
 import { parseRepo, commitFile, triggerWorkflow, listRecentRuns, getRun, getRunJobs, computeRunProgress, renderStatusToVideoStatus, getFileText } from '@/lib/github';
 import { StatusBadge } from '@/components/ui';
@@ -175,6 +175,7 @@ export function MyVideos() {
   const [detailId, setDetailId] = useState<string | null>(null);
   const [renderingId, setRenderingId] = useState<string | null>(null);
   const [sortBy, setSortBy] = useState<'date' | 'title' | 'status' | 'favorite'>('date');
+  const [editVoice, setEditVoice] = useState('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -791,6 +792,7 @@ export function MyVideos() {
                         setEditScript(v.script);
                         setEditDesc(v.description);
                         setEditTags(v.tags.join(', '));
+                        setEditVoice(v.voice);
                         setNotesDraft(v.notes ?? '');
                       }}
                       className="btn-ghost !py-1.5 !px-2 text-xs"
@@ -1128,6 +1130,24 @@ export function MyVideos() {
                   <textarea value={editDesc} onChange={(e) => setEditDesc(e.target.value)} rows={4} className="input-dark" />
                 </div>
                 <div>
+                  <label htmlFor="edit-voice" className="mb-1.5 block text-sm font-medium text-slate-300">
+                    Voice Style
+                  </label>
+                  <select
+                    id="edit-voice"
+                    value={editVoice}
+                    onChange={(e) => setEditVoice(e.target.value)}
+                    className="input-dark appearance-none"
+                  >
+                    {EDGE_TTS_VOICES.map((opt) => (
+                      <option key={opt.id} value={opt.id}>{opt.label}</option>
+                    ))}
+                  </select>
+                  <p className="mt-1.5 text-xs text-slate-500">
+                    Used the next time this video is rendered in the cloud.
+                  </p>
+                </div>
+                <div>
                   <label className="mb-1.5 block text-sm font-medium text-slate-300">Tags (comma separated)</label>
                   <input value={editTags} onChange={(e) => setEditTags(e.target.value)} className="input-dark" />
                 </div>
@@ -1145,6 +1165,7 @@ export function MyVideos() {
                         description: editDesc.trim(),
                         tags: editTags.split(',').map((t) => t.trim()).filter(Boolean),
                       });
+                      if (editVoice) updateVideoVoice(editingId, editVoice);
                       updateVideoNotes(editingId, notesDraft.trim());
                       setVideos(loadVideos());
                       setEditingId(null);

@@ -229,7 +229,8 @@ export function Settings() {
               ))}
             </select>
             <p className="mt-1.5 text-xs text-slate-500">
-              Edge-TTS voice used to narrate the video when it is rendered in the cloud.
+              Edge-TTS voice used for new videos. To change the voice of a video you already created, open it in My
+              Videos and press the pencil (Edit) button.
             </p>
           </div>
         </div>

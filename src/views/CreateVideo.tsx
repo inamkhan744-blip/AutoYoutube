@@ -41,6 +41,7 @@ import {
   updateVideoClips,
   updateVideoScript,
   updateVideoVisualStyle,
+  updateVideoVoice,
   updateVideoThumbnail,
   trackUsage,
   takeCreatePrefill,
@@ -122,6 +123,7 @@ export function CreateVideo() {
   const [copied, setCopied] = useState(false);
   const [orderedClips, setOrderedClips] = useState<GenerationResult['clips']>([]);
   const [voicePreviewing, setVoicePreviewing] = useState(false);
+  const [voiceMsg, setVoiceMsg] = useState('');
   const [savedVideoId, setSavedVideoId] = useState<string | null>(null);
   const [applyMsg, setApplyMsg] = useState('');
   const [editScript, setEditScript] = useState('');
@@ -156,6 +158,19 @@ export function CreateVideo() {
   const changeVoice = (v: string) => {
     setVoice(v);
     saveSettings({ ...loadSettings(), voice: v });
+    // A video that is already saved keeps the voice it was created with, so
+    // the cloud render would keep using the old one. Keep it in sync here.
+    if (savedVideoId) {
+      const ok = updateVideoVoice(savedVideoId, v);
+      setVoiceMsg(
+        ok
+          ? `Saved. This video's next cloud render will use ${v}.`
+          : 'Saved for new videos, but this video could not be updated (browser storage is full).',
+      );
+    } else {
+      setVoiceMsg('Saved for new videos. A video is saved with this voice when you generate it.');
+    }
+    window.setTimeout(() => setVoiceMsg(''), 4000);
   };
 
   const running = phase === 'script' || phase === 'footage';
@@ -350,19 +365,28 @@ export function CreateVideo() {
                     if (!synth) { alert('Voice preview not supported in this browser.'); return; }
                     synth.cancel();
                     setVoicePreviewing(true);
-                    const u = new SpeechSynthesisUtterance('Assalam o Alaikum. Yeh ek namuna awaaz hai.');
-                    u.lang = 'ur-PK';
+                    const u = new SpeechSynthesisUtterance('السلام علیکم۔ یہ ایک نمونہ آواز ہے۔');
+                    // The browser has no Edge-TTS engine, so pick the closest
+                    // installed voice: Urdu first, then the matching gender.
+                    const voices = synth.getVoices();
+                    const female = /uzma|gul|sonia|female|zira|ayesha/i.test(voice);
+                    const urdu = voices.filter((x) => /^ur/i.test(x.lang));
+                    const chosen =
+                      urdu.find((x) => female ? /female|uzma|gul/i.test(x.name) : /male|asad|salman/i.test(x.name)) ||
+                      urdu[0];
+                    if (chosen) { u.voice = chosen; u.lang = chosen.lang; } else { u.lang = 'ur-PK'; }
                     u.onend = () => setVoicePreviewing(false);
                     u.onerror = () => setVoicePreviewing(false);
                     synth.speak(u);
                   } catch { setVoicePreviewing(false); }
                 }}
                 disabled={voicePreviewing}
-                title="Approximate sample from your browser's own speech engine - the rendered video uses the Edge-TTS voice above."
+                title="Rough sample from your browser's own speech engine - the rendered video always uses the Edge-TTS voice selected above."
                 className="mt-2 inline-flex items-center gap-1.5 text-xs text-emerald-400 hover:text-emerald-300 disabled:opacity-50"
               >
-                <Volume2 className="h-3.5 w-3.5" /> {voicePreviewing ? 'Playing…' : 'Browser voice sample'}
+                <Volume2 className="h-3.5 w-3.5" /> {voicePreviewing ? 'Playing…' : 'Rough browser sample'}
               </button>
+              {voiceMsg && <p className="mt-1.5 text-xs text-emerald-400">{voiceMsg}</p>}
             </div>
             <div>
               <label htmlFor="niche" className="mb-1.5 block text-sm font-medium text-slate-300">Video Niche (any topic)</label>
