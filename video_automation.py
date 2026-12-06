@@ -111,7 +111,18 @@ DEFAULT_VISUAL_STYLE = "cinematic"
 # accepted as a second, optional provider.
 # ---------------------------------------------------------------------------
 GEMINI_IMAGE_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-GEMINI_IMAGE_MODELS = ("gemini-2.5-flash-image", "gemini-2.0-flash-preview-image-generation")
+# Current Nano Banana image models (2026). Older names such as
+# gemini-2.0-flash-preview-image-generation were retired by Google, which made
+# every scene fail with HTTP 404. The first model that works is reused for the
+# rest of the run; dead names are remembered so they are not retried.
+GEMINI_IMAGE_MODELS = (
+    "gemini-nano-banana-2.1",
+    "gemini-3.1-flash-lite-image",
+    "gemini-3.1-flash-image",
+    "gemini-3-pro-image",
+    "gemini-2.5-flash-image",
+)
+_GEMINI_IMAGE_UNSUPPORTED: set[str] = set()
 AI_IMAGE_ENDPOINT = "https://image.pollinations.ai/prompt/{prompt}"
 AI_IMAGE_MODEL = "flux"
 AI_SCENE_MAX = 48
@@ -503,6 +514,10 @@ def scene_prompts_for(script: str, niche: str, visual_style: Any) -> list[str]:
     return prompts
 
 
+class GeminiImageUnavailable(RuntimeError):
+    """No configured Gemini image model works for this key (retired or denied)."""
+
+
 def _gemini_scene_image(prompt: str, dest: Path, aspect_ratio: str, api_key: str) -> Path:
     """Render one still with Gemini's image model (free tier)."""
     ratio = "9:16" if str(aspect_ratio).strip() == "9:16" else "16:9"
@@ -515,9 +530,14 @@ def _gemini_scene_image(prompt: str, dest: Path, aspect_ratio: str, api_key: str
     }
     models = [os.getenv("GEMINI_IMAGE_MODEL", "").strip()]
     models += [model for model in GEMINI_IMAGE_MODELS if model != models[0]]
+    models = [name for name in models if name and name not in _GEMINI_IMAGE_UNSUPPORTED]
+    if not models:
+        raise GeminiImageUnavailable(
+            "none of the configured Gemini image models are supported by this API key"
+        )
 
     last_error = "unknown error"
-    for model in [name for name in models if name]:
+    for model in models:
         url = GEMINI_IMAGE_ENDPOINT.format(model=model)
         for attempt in (1, 2):
             response = requests.post(
@@ -532,7 +552,18 @@ def _gemini_scene_image(prompt: str, dest: Path, aspect_ratio: str, api_key: str
                 body["generationConfig"].pop("imageConfig", None)
                 continue
             if response.status_code >= 400:
-                last_error = f"{model}: HTTP {response.status_code} {response.text[:160]}"
+                detail = (response.text or "")[:200]
+                last_error = f"{model}: HTTP {response.status_code} {detail}"
+                lowered = detail.lower()
+                # A retired or unsupported model will never work; remember it so
+                # the remaining scenes do not repeat the same 404 hundreds of
+                # times (and waste the whole render's time).
+                if (
+                    response.status_code == 404
+                    or "not found" in lowered
+                    or "not supported" in lowered
+                ):
+                    _GEMINI_IMAGE_UNSUPPORTED.add(model)
                 break
 
             for candidate in response.json().get("candidates", []):
@@ -550,6 +581,12 @@ def _gemini_scene_image(prompt: str, dest: Path, aspect_ratio: str, api_key: str
             break
 
     raise RuntimeError(last_error)
+
+
+def _pollinations_scene(url: str, dest: Path, session: requests.Session, token: str) -> Path:
+    """Download one free Pollinations still (token optional)."""
+    headers = {"Authorization": f"Bearer {token}"} if token else None
+    return download_file(url, dest, session, headers)
 
 
 def generate_scene_images(
@@ -573,6 +610,7 @@ def generate_scene_images(
         )
         return []
 
+    gemini_failures = 0
     for index, prompt in enumerate(prompts):
         dest = directory / f"scene_{index:02d}.jpg"
         params = urlencode(
@@ -589,9 +627,25 @@ def generate_scene_images(
         for attempt in range(1, AI_SCENE_ATTEMPTS + 1):
             try:
                 if gemini_key:
-                    _gemini_scene_image(prompt, dest, aspect_ratio, gemini_key)
+                    try:
+                        _gemini_scene_image(prompt, dest, aspect_ratio, gemini_key)
+                    except GeminiImageUnavailable as exc:
+                        log(f"WARNING: {exc}. Using free Pollinations images instead.")
+                        gemini_key = ""
+                        _pollinations_scene(url, dest, session, pollinations_token)
+                    except (requests.RequestException, RuntimeError) as exc:
+                        # A key without image access fails the same way every
+                        # time; stop wasting minutes on it after a few scenes.
+                        gemini_failures += 1
+                        if gemini_failures >= 3:
+                            log(
+                                "WARNING: Gemini image generation keeps failing; "
+                                "switching to free Pollinations images."
+                            )
+                            gemini_key = ""
+                        raise
                 else:
-                    download_file(url, dest, session, {"Authorization": f"Bearer {pollinations_token}"})
+                    _pollinations_scene(url, dest, session, pollinations_token)
                 if not _looks_like_image(dest):
                     raise RuntimeError("endpoint returned something that is not an image")
             except (requests.RequestException, RuntimeError) as exc:

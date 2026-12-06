@@ -206,12 +206,28 @@ const SETTINGS_KEY = 'autotube:settings';
 const VIDEOS_KEY = 'autotube:videos';
 
 // Fallback list, used until the live model list is fetched from the Gemini API.
+// Google retires models often; these are the stable text models as of the end
+// of 2026, cheapest/free-tier friendly first.
 export const GEMINI_MODELS = [
   { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite' },
-  { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash' },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite' },
+  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash' },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (free tier)' },
 ];
 
-const RETIRED_MODELS = ['gemini-1.5-flash', 'gemini-1.5-pro', 'gemini-1.0-pro'];
+// Retired models answer with 404, leaving the user with a broken Generate
+// button. They are migrated to the current default on load.
+const RETIRED_MODELS = [
+  'gemini-1.0-pro',
+  'gemini-1.5-flash',
+  'gemini-1.5-pro',
+  'gemini-2.0-flash',
+  'gemini-2.0-flash-001',
+  'gemini-2.0-flash-lite',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.5-pro',
+];
 
 // Edge-TTS voices used by the Python renderer.
 export const EDGE_TTS_VOICES = [
@@ -229,7 +245,7 @@ const defaultSettings: AppSettings = {
   geminiKey: '',
   pixabayKey: '',
   pexelsKey: '',
-  geminiModel: 'gemini-2.0-flash',
+  geminiModel: 'gemini-3.1-flash-lite',
   voice: DEFAULT_VOICE,
   privacy: 'public',
   githubRepo: '',
@@ -278,7 +294,10 @@ export function loadSettings(): AppSettings {
     const parsed = JSON.parse(raw);
     const merged: AppSettings = { ...defaultSettings, ...parsed };
     // Swap out models Google has retired so generation does not 404.
-    if (!merged.geminiModel || RETIRED_MODELS.includes(merged.geminiModel)) {
+    if (
+      !merged.geminiModel ||
+      RETIRED_MODELS.some((retired) => merged.geminiModel === retired || merged.geminiModel.startsWith(retired + '-'))
+    ) {
       merged.geminiModel = defaultSettings.geminiModel;
     }
     // Videos are narrated in Urdu now; move the old English default over.

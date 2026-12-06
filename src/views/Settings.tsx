@@ -641,6 +641,8 @@ export function Settings() {
           The cloud renderer creates one image per script beat, then adds a slow camera move, crossfades and the style grade,
           so a long video looks like an AI-made film. It adds a few minutes per render; disabling it uses the stock clips again.
           Images use your free Gemini key, so add the same key to the repository as the <span className="font-mono text-slate-400">GEMINI_API_KEY</span> Actions secret.
+          The renderer tries the current Gemini image models in order; if none of them is available for your key it falls
+          back to free Pollinations images, and to stock clips if that also fails, so the render never dies here.
         </p>
       </section>
 
