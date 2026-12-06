@@ -155,6 +155,17 @@ AUDIO_FILTERS = "highpass=f=80,loudnorm=I=-14:TP=-1.5:LRA=11"
 # edge-tts occasionally returns no audio (rate limit / overloaded voice).
 TTS_MAX_ATTEMPTS = 3
 TTS_RETRY_DELAY_SECONDS = 5
+# If the chosen voice cannot narrate (service hiccup, voice retired, key IP
+# blocked), other Urdu voices are tried before giving up on the render.
+TTS_FALLBACK_VOICES = (
+    "ur-PK-AsadNeural",
+    "ur-PK-UzmaNeural",
+    "ur-IN-SalmanNeural",
+    "ur-IN-GulNeural",
+)
+# A very long single TTS request occasionally comes back with no audio. The
+# narration is then re-sent sentence by sentence in chunks of this size.
+TTS_CHUNK_CHARS = 360
 # Subtle cinematic push-in / pull-out (Ken Burns). Kept gentle on purpose.
 KEN_BURNS_ZOOM = 0.08
 REQUEST_TIMEOUT = 60
@@ -401,59 +412,138 @@ def synthesize_audio(
         raise RuntimeError("The narration script is empty after cleaning.")
     log(f"Generating narration with voice {voice!r} (rate {rate}, pitch {pitch})")
 
-    async def _stream_once() -> list[tuple[str, float, float]]:
-        """One TTS attempt: stream audio to disk and collect word timings."""
+    def _voice_order() -> list[str]:
+        order = [voice]
+        order += [name for name in TTS_FALLBACK_VOICES if name != voice]
+        return order
+
+    def _chunks() -> list[str]:
+        sentences = [part.strip() for part in re.split(r"(?<=[۔!?؟])\s+", script) if part.strip()]
+        if not sentences:
+            sentences = [script]
+        pieces: list[str] = []
+        current = ""
+        for sentence in sentences:
+            if current and len(current) + len(sentence) + 1 > TTS_CHUNK_CHARS:
+                pieces.append(current)
+                current = sentence
+            else:
+                current = f"{current} {sentence}".strip()
+        if current:
+            pieces.append(current)
+        return pieces
+
+    async def _stream(text: str, path: Path, spoken_voice: str) -> list[tuple[str, float, float]]:
+        """One TTS request: stream audio to disk and collect word timings."""
         collected: list[tuple[str, float, float]] = []
-        communicate = Communicate(script, voice, rate=rate, pitch=pitch, boundary="WordBoundary")
-        with out_path.open("wb") as handle:
+        communicate = Communicate(text, spoken_voice, rate=rate, pitch=pitch, boundary="WordBoundary")
+        with path.open("wb") as handle:
             async for chunk in communicate.stream():
                 if chunk["type"] == "audio":
                     handle.write(chunk["data"])
                 elif chunk["type"] in ("WordBoundary", "SentenceBoundary"):
-                    text = str(chunk.get("text") or "").strip()
-                    if not text:
+                    word = str(chunk.get("text") or "").strip()
+                    if not word:
                         continue
                     # edge-tts reports timings in 100-nanosecond ticks.
                     offset = float(chunk.get("offset") or 0) / 1e7
                     duration = float(chunk.get("duration") or 0) / 1e7
-                    collected.append((text, offset, offset + duration))
+                    collected.append((word, offset, offset + duration))
         return collected
 
-    async def _run() -> list[tuple[str, float, float]]:
-        for attempt in range(1, TTS_MAX_ATTEMPTS + 1):
+    async def _speak(
+        text: str, path: Path, spoken_voice: str, attempts: int
+    ) -> list[tuple[str, float, float]]:
+        """Narrate one piece, retrying through temporary service failures."""
+        last_error: Exception | None = None
+        for attempt in range(1, attempts + 1):
             # Never keep a partial file from a failed attempt.
-            out_path.unlink(missing_ok=True)
+            path.unlink(missing_ok=True)
             try:
-                words = await _stream_once()
-            except NoAudioReceived as exc:
-                if attempt == TTS_MAX_ATTEMPTS:
-                    out_path.unlink(missing_ok=True)
-                    raise RuntimeError(
-                        f"edge-tts returned no audio after {TTS_MAX_ATTEMPTS} attempts"
-                    ) from exc
+                words = await _stream(text, path, spoken_voice)
+            except Exception as exc:  # edge-tts raises several unrelated types
+                last_error = exc
+                # A bad voice name never starts working; move to the next voice.
+                if attempt == attempts or isinstance(exc, ValueError):
+                    break
                 log(
-                    f"WARNING: edge-tts attempt {attempt}/{TTS_MAX_ATTEMPTS} received no audio "
-                    f"({exc}); retrying in {TTS_RETRY_DELAY_SECONDS}s"
+                    f"WARNING: edge-tts attempt {attempt}/{attempts} with {spoken_voice} failed "
+                    f"({type(exc).__name__}: {exc}); retrying in {TTS_RETRY_DELAY_SECONDS}s"
                 )
                 await asyncio.sleep(TTS_RETRY_DELAY_SECONDS)
                 continue
 
-            if out_path.exists() and out_path.stat().st_size > 0:
+            if path.exists() and path.stat().st_size > 0:
                 if attempt > 1:
-                    log(f"Narration succeeded on attempt {attempt}")
+                    log(f"Narration succeeded on attempt {attempt} with {spoken_voice}")
                 return words
 
             # The stream ended without any audio: same temporary failure.
-            if attempt == TTS_MAX_ATTEMPTS:
+            last_error = NoAudioReceived("the stream finished without audio")
+            if attempt == attempts:
                 break
             log(
-                f"WARNING: edge-tts attempt {attempt}/{TTS_MAX_ATTEMPTS} produced no audio; "
+                f"WARNING: edge-tts attempt {attempt}/{attempts} with {spoken_voice} produced no audio; "
                 f"retrying in {TTS_RETRY_DELAY_SECONDS}s"
             )
             await asyncio.sleep(TTS_RETRY_DELAY_SECONDS)
 
-        out_path.unlink(missing_ok=True)
-        raise RuntimeError(f"edge-tts did not produce audio after {TTS_MAX_ATTEMPTS} attempts")
+        path.unlink(missing_ok=True)
+        detail = f"{type(last_error).__name__}: {last_error}" if last_error else "unknown error"
+        raise RuntimeError(f"edge-tts could not narrate with {spoken_voice} ({detail})")
+
+    async def _run_chunked() -> list[tuple[str, float, float]]:
+        """Re-send the narration in sentence chunks; only a bad chunk retries."""
+        pieces = _chunks()
+        parts_dir = out_path.parent / f"{out_path.stem}_parts"
+        parts_dir.mkdir(parents=True, exist_ok=True)
+        collected: list[tuple[str, float, float]] = []
+        audio = bytearray()
+        elapsed = 0.0
+        try:
+            for index, piece in enumerate(pieces):
+                part_path = parts_dir / f"part_{index:03d}.mp3"
+                words: list[tuple[str, float, float]] = []
+                last_error: Exception | None = None
+                for spoken_voice in _voice_order():
+                    try:
+                        words = await _speak(piece, part_path, spoken_voice, 2)
+                        last_error = None
+                        break
+                    except RuntimeError as exc:
+                        last_error = exc
+                if last_error is not None:
+                    raise RuntimeError(
+                        f"narration failed on part {index + 1}/{len(pieces)}: {last_error}"
+                    )
+                clip = AudioFileClip(str(part_path))
+                duration = float(clip.duration or 0)
+                clip.close()
+                audio += part_path.read_bytes()
+                collected += [(word, start + elapsed, end + elapsed) for word, start, end in words]
+                elapsed += duration
+                part_path.unlink(missing_ok=True)
+                if index < len(pieces) - 1:
+                    log(f"Narrated part {index + 1}/{len(pieces)}")
+        finally:
+            try:
+                parts_dir.rmdir()
+            except OSError:
+                pass
+        out_path.write_bytes(bytes(audio))
+        log(f"Narrated the whole script in {len(pieces)} part(s)")
+        return collected
+
+    async def _run() -> list[tuple[str, float, float]]:
+        for index, spoken_voice in enumerate(_voice_order()):
+            attempts = TTS_MAX_ATTEMPTS if index == 0 else 2
+            try:
+                return await _speak(script, out_path, spoken_voice, attempts)
+            except RuntimeError as exc:
+                log(f"WARNING: {exc}")
+        # The service refused the long request for every voice: send it in pieces.
+        log("WARNING: full narration failed; retrying in smaller pieces")
+        return await _run_chunked()
 
     words = asyncio.run(_run())
 
