@@ -22,6 +22,7 @@ import {
   Image as ImageIcon,
   Wand2,
   Trash2,
+  Volume2,
 } from 'lucide-react';
 import { loadVideos, loadSettings, saveVideos, trackUsage, duplicateVideo, deleteVideo, toggleVideoFavorite, updateVideoNotes, updateVideoScript, updateVideoThumbnail, updateVideoVoice, EDGE_TTS_VOICES } from '@/lib/storage';
 import type { StoredVideo, VideoStatus } from '@/lib/storage';
@@ -120,12 +121,46 @@ function VideoDetail({ video, onClose }: { video: StoredVideo; onClose: () => vo
   );
 }
 
-function VideoPreview({ clips, title }: { clips: StoredVideo['clips']; title: string }) {
+function VideoPreview({ clips, title, script }: { clips: StoredVideo['clips']; title: string; script?: string }) {
   const [idx, setIdx] = useState(0);
+  const [speaking, setSpeaking] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     setIdx(0);
   }, [clips]);
+
+  const stopNarration = () => {
+    try { window.speechSynthesis?.cancel(); } catch { /* ignore */ }
+    setSpeaking(false);
+  };
+
+  // Stock b-roll has no audio track, so the preview is silent. Read the script
+  // with the browser's own Urdu voice so the user can hear the narration.
+  const startNarration = () => {
+    const synth = window.speechSynthesis;
+    if (!synth || !script || !script.trim()) return;
+    synth.cancel();
+    const voice = synth.getVoices().find((v) => /^ur/i.test(v.lang));
+    const sentences = script
+      .replace(/\s+/g, ' ')
+      .split(/[۔؟!.]+\s*/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (sentences.length === 0) return;
+    setSpeaking(true);
+    sentences.forEach((sentence, i) => {
+      const u = new SpeechSynthesisUtterance(sentence);
+      if (voice) { u.voice = voice; u.lang = voice.lang; } else { u.lang = 'ur-PK'; }
+      if (i === sentences.length - 1) u.onend = () => setSpeaking(false);
+      u.onerror = () => setSpeaking(false);
+      synth.speak(u);
+    });
+  };
+
+  useEffect(() => () => {
+    try { window.speechSynthesis?.cancel(); } catch { /* ignore */ }
+  }, []);
+
   if (!clips || clips.length === 0) {
     return <p className="p-6 text-center text-sm text-slate-500">No clips to preview.</p>;
   }
@@ -148,6 +183,20 @@ function VideoPreview({ clips, title }: { clips: StoredVideo['clips']; title: st
           <span className="rounded bg-black/60 px-2 py-1">{idx + 1} / {clips.length}</span>
         </div>
       </div>
+      {script && script.trim() && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-surface-border bg-surface-2/50 px-3 py-2">
+          <p className="text-[11px] text-slate-500">
+            Stock clips are silent b-roll - the real Urdu narration is added in the cloud render.
+          </p>
+          <button
+            type="button"
+            onClick={speaking ? stopNarration : startNarration}
+            className="btn-ghost !py-1.5 !px-3 text-xs"
+          >
+            <Volume2 className="h-3.5 w-3.5" /> {speaking ? 'Stop narration' : 'Hear script (sample)'}
+          </button>
+        </div>
+      )}
       <div className="flex items-center justify-between gap-2">
         <button disabled={idx === 0} onClick={() => setIdx((i) => Math.max(0, i - 1))} className="btn-ghost !py-1.5 !px-3 text-xs disabled:opacity-40">Prev</button>
         <div className="flex gap-1 overflow-x-auto">
@@ -1098,7 +1147,7 @@ export function MyVideos() {
                 <h3 className="text-sm font-bold text-white">Preview: {v.title}</h3>
                 <button onClick={() => setPreviewId(null)} className="btn-ghost !px-2 !py-1 text-xs">Close</button>
               </div>
-              <VideoPreview clips={v.clips} title={v.youtubeTitle || v.title} />
+              <VideoPreview clips={v.clips} title={v.youtubeTitle || v.title} script={v.script} />
             </div>
           </div>
         );
