@@ -894,6 +894,19 @@ def build_video(
                     music_looped = music_looped.subclipped(0, narration_length).with_volume_scaled(
                         max(0.0, min(1.0, float(music_volume)))
                     )
+                    # Ease the bed in and out so it never starts or stops abruptly
+                    # under the narration.
+                    try:
+                        from moviepy.audio.fx import AudioFadeIn, AudioFadeOut
+
+                        music_looped = music_looped.with_effects(
+                            [
+                                AudioFadeIn(1.5),
+                                AudioFadeOut(min(3.0, max(0.5, narration_length * 0.08))),
+                            ]
+                        )
+                    except Exception as exc:  # pragma: no cover - best effort
+                        log(f"WARNING: music fade could not be applied ({exc})")
                     audio_bed = CompositeAudioClip([audio, music_looped])
                     log("Mixed background music into the soundtrack")
             except Exception as exc:  # pragma: no cover - best effort

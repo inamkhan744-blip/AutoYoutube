@@ -29,7 +29,8 @@ import {
   Leaf,
   Wand2,
 } from 'lucide-react';
-import { generateScriptVideo } from '@/lib/generate';
+import { generateScriptVideo, generateTitleIdeas } from '@/lib/generate';
+import type { TitleIdea } from '@/lib/generate';
 import type { GenerationResult } from '@/lib/generate';
 import {
   loadSettings,
@@ -111,6 +112,8 @@ export function CreateVideo() {
   const [thumbPreview, setThumbPreview] = useState('');
   const [thumbBusy, setThumbBusy] = useState(false);
   const [thumbText, setThumbText] = useState('');
+  const [titleIdeas, setTitleIdeas] = useState<TitleIdea[]>([]);
+  const [ideasBusy, setIdeasBusy] = useState(false);
   const [template, setTemplate] = useState('');
   const [voice, setVoice] = useState(() => loadSettings().voice);
   const [niche, setNiche] = useState('Islamic History');
@@ -263,6 +266,30 @@ export function CreateVideo() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
       setPhase('error');
+    }
+  };
+
+  const loadTitleIdeas = async () => {
+    const settings = loadSettings();
+    if (!settings.geminiKey) {
+      setApplyMsg('Add your Gemini API key on the Settings page to get title ideas.');
+      return;
+    }
+    setIdeasBusy(true);
+    setTitleIdeas([]);
+    try {
+      const ideas = await generateTitleIdeas({
+        topic: title.trim() || editTitle.trim(),
+        script: editScript,
+        geminiKey: settings.geminiKey,
+        geminiModel: settings.geminiModel,
+      });
+      setTitleIdeas(ideas);
+      if (ideas.length === 0) setApplyMsg('No title ideas came back. Try again.');
+    } catch (err) {
+      setApplyMsg(err instanceof Error ? err.message : 'Could not get title ideas.');
+    } finally {
+      setIdeasBusy(false);
     }
   };
 
@@ -639,8 +666,39 @@ export function CreateVideo() {
                 </p>
                 <div className="space-y-3 rounded-xl border border-surface-border bg-surface-2 p-4">
                   <div>
-                    <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Title</p>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Title</p>
+                      <button
+                        type="button"
+                        onClick={() => void loadTitleIdeas()}
+                        disabled={ideasBusy}
+                        className="btn-ghost !px-2 !py-0.5 text-[11px] disabled:opacity-40"
+                      >
+                        {ideasBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Wand2 className="h-3 w-3" />}
+                        {ideasBusy ? 'Thinking...' : 'More title ideas'}
+                      </button>
+                    </div>
                     <input value={editTitle} onChange={(e) => setEditTitle(e.target.value)} className="input-dark mt-1 !py-1.5 !text-sm" />
+                    {titleIdeas.length > 0 && (
+                      <div className="mt-2 space-y-1">
+                        {titleIdeas.map((idea) => (
+                          <button
+                            key={idea.title}
+                            type="button"
+                            onClick={() => {
+                              setEditTitle(idea.title);
+                              setThumbText(idea.hook);
+                              setTitleIdeas([]);
+                              setApplyMsg('Title and thumbnail hook applied. Save edits to keep them.');
+                            }}
+                            className="block w-full rounded-lg border border-surface-border bg-surface-1 px-2.5 py-1.5 text-left text-xs text-slate-300 transition-colors hover:border-emerald-500/40 hover:text-white"
+                          >
+                            <span className="block font-medium">{idea.title}</span>
+                            <span className="text-[11px] text-slate-500">Thumbnail: {idea.hook}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                   <div>
                     <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Description</p>

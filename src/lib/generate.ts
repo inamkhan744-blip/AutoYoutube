@@ -88,6 +88,83 @@ function fallbackKeywords(niche: string): string[] {
   return ['nature', 'city', 'people', 'technology', 'landscape', 'abstract', 'travel', 'office'];
 }
 
+export interface TitleIdea {
+  title: string;
+  hook: string;
+}
+
+/**
+ * Ask Gemini for alternative titles and thumbnail hooks for a finished script,
+ * so the user can pick the most clickable one instead of the first draft.
+ */
+export async function generateTitleIdeas(opts: {
+  topic: string;
+  script: string;
+  geminiKey: string;
+  geminiModel: string;
+}): Promise<TitleIdea[]> {
+  const { topic, script, geminiKey, geminiModel } = opts;
+  if (!geminiKey) throw new Error('No Gemini API key found. Add one on the Settings page first.');
+
+  const excerpt = script.replace(/\s+/g, ' ').slice(0, 2500);
+  const prompt =
+    'You are a YouTube growth editor for an Urdu channel.\n' +
+    'Given the video topic and narration below, write 4 alternative titles and one thumbnail hook for each.\n' +
+    'RULES:\n' +
+    '- Titles and hooks must be in natural Urdu (Urdu script), never English, Roman Urdu or Hindi.\n' +
+    '- Each title under 70 characters, clickable without lying or clickbait that the video does not deliver.\n' +
+    '- Each hook is 3 to 6 words, the short line burned on the thumbnail.\n' +
+    '- No emojis, no all caps, no hashtags, no quotation marks.\n' +
+    '- All 4 ideas must take a different angle (curiosity, question, benefit, contrast).\n' +
+    'Respond ONLY with JSON: {"ideas":[{"title":"...","hook":"..."}]}\n\n' +
+    'Topic: ' +
+    topic +
+    '\n\nNarration:\n' +
+    excerpt;
+
+  const res = await fetch(
+    'https://generativelanguage.googleapis.com/v1beta/models/' +
+      encodeURIComponent(geminiModel) +
+      ':generateContent?key=' +
+      encodeURIComponent(geminiKey),
+    {
+      method: 'POST',
+      signal: AbortSignal.timeout(45_000),
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0.95, maxOutputTokens: 1024, responseMimeType: 'application/json' },
+      }),
+    },
+  );
+
+  if (!res.ok) {
+    if (res.status === 429) throw new Error('Gemini rate limit reached. Wait a minute and try again.');
+    if (res.status === 400 || res.status === 403) {
+      throw new Error('Your Gemini API key looks invalid or unauthorized. Check it on the Settings page.');
+    }
+    throw new Error('Gemini request failed (' + res.status + ').');
+  }
+
+  const json: unknown = await res.json();
+  const text = (json as { candidates?: { content?: { parts?: { text?: string }[] } }[] })?.candidates?.[0]
+    ?.content?.parts?.map((p) => p.text ?? '')
+    .join('');
+  if (!text) throw new Error('The AI returned an empty answer. Try again.');
+
+  let parsed: { ideas?: { title?: unknown; hook?: unknown }[] };
+  try {
+    parsed = JSON.parse(text) as { ideas?: { title?: unknown; hook?: unknown }[] };
+  } catch {
+    throw new Error('The AI returned an unreadable answer. Try again.');
+  }
+
+  return (parsed.ideas ?? [])
+    .map((idea) => ({ title: String(idea?.title ?? '').trim(), hook: String(idea?.hook ?? '').trim() }))
+    .filter((idea) => idea.title.length > 0 && idea.hook.length > 0)
+    .slice(0, 4);
+}
+
 export async function generateScriptVideo(opts: {
   topic: string;
   voice: string;

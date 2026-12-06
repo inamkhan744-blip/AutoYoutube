@@ -23,8 +23,9 @@ import {
   Wand2,
   Trash2,
   Volume2,
+  Smartphone,
 } from 'lucide-react';
-import { loadVideos, loadSettings, saveVideos, trackUsage, duplicateVideo, deleteVideo, toggleVideoFavorite, updateVideoNotes, updateVideoScript, updateVideoThumbnail, updateVideoVoice, EDGE_TTS_VOICES } from '@/lib/storage';
+import { loadVideos, loadSettings, saveVideos, trackUsage, duplicateVideo, deleteVideo, toggleVideoFavorite, updateVideoNotes, updateVideoScript, updateVideoThumbnail, updateVideoVoice, updateVideoSeries, createShort, EDGE_TTS_VOICES } from '@/lib/storage';
 import type { StoredVideo, VideoStatus } from '@/lib/storage';
 import { parseRepo, commitFile, triggerWorkflow, listRecentRuns, getRun, getRunJobs, computeRunProgress, renderStatusToVideoStatus, getFileText } from '@/lib/github';
 import { StatusBadge } from '@/components/ui';
@@ -225,6 +226,8 @@ export function MyVideos() {
   const [renderingId, setRenderingId] = useState<string | null>(null);
   const [sortBy, setSortBy] = useState<'date' | 'title' | 'status' | 'favorite'>('date');
   const [editVoice, setEditVoice] = useState('');
+  const [editSeries, setEditSeries] = useState('');
+  const [editEpisode, setEditEpisode] = useState('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -368,6 +371,8 @@ export function MyVideos() {
         aspectRatio: video.aspectRatio,
         visualStyle: video.visualStyle,
         niche: video.niche,
+        series: video.series,
+        episode: video.episode,
         videoUrls: video.clips.map((c) => c.url),
         thumbnailUrl: video.thumbnailUrl,
         musicEnabled: s.musicEnabled,
@@ -491,7 +496,13 @@ export function MyVideos() {
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const base = videos.filter(
-      (v) => (filter === 'All' || v.status === filter) && (!favoritesOnly || v.favorite) && (!q || v.title.toLowerCase().includes(q) || (v.niche || '').toLowerCase().includes(q)),
+              (v) =>
+          (filter === 'All' || v.status === filter) &&
+          (!favoritesOnly || v.favorite) &&
+          (!q ||
+            v.title.toLowerCase().includes(q) ||
+            (v.niche || '').toLowerCase().includes(q) ||
+            (v.series || '').toLowerCase().includes(q)),
     );
     const sorters: Record<string, (a: StoredVideo, b: StoredVideo) => number> = {
       date: (a, b) => b.createdAt.localeCompare(a.createdAt),
@@ -527,6 +538,8 @@ export function MyVideos() {
       aspectRatio: video.aspectRatio,
       visualStyle: video.visualStyle,
       niche: video.niche,
+      series: video.series,
+      episode: video.episode,
       videoUrls: video.clips.map((clip) => clip.url),
       thumbnailUrl: video.thumbnailUrl,
       musicEnabled: s.musicEnabled,
@@ -799,7 +812,10 @@ export function MyVideos() {
                     )}
                     <div className="min-w-0">
                       <p className="truncate font-medium text-slate-100">{v.title}</p>
-                      <p className="mt-0.5 text-xs text-slate-500">{v.niche}</p>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        {v.niche}
+                        {v.series ? ` · ${v.series}${v.episode ? ` · Ep ${v.episode}` : ''}` : ''}
+                      </p>
                     </div>
                   </div>
                 </td>
@@ -856,6 +872,8 @@ export function MyVideos() {
                         setEditDesc(v.description);
                         setEditTags(v.tags.join(', '));
                         setEditVoice(v.voice);
+                        setEditSeries(v.series ?? '');
+                        setEditEpisode(v.episode ? String(v.episode) : '');
                         setNotesDraft(v.notes ?? '');
                       }}
                       className="btn-ghost !py-1.5 !px-2 text-xs"
@@ -878,6 +896,22 @@ export function MyVideos() {
                       title="Duplicate"
                     >
                       <CopyIcon className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const created = createShort(v.id);
+                        if (created) {
+                          setVideos(loadVideos());
+                          setMessage('Short created (vertical 9:16, about a minute). Open it and press Render on GitHub.');
+                        } else {
+                          setMessage('Could not create the Short: this video has no script, or browser storage is full.');
+                        }
+                      }}
+                      className="btn-ghost !py-1.5 !px-2 text-xs"
+                      title="Create a vertical ~60 second Short from this video"
+                    >
+                      <Smartphone className="h-3.5 w-3.5" />
                     </button>
                     {v.youtubeUrl && (
                       <a
@@ -1210,6 +1244,28 @@ export function MyVideos() {
                     Used the next time this video is rendered in the cloud.
                   </p>
                 </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1.5 block text-sm font-medium text-slate-300">Series (optional)</label>
+                    <input
+                      value={editSeries}
+                      onChange={(e) => setEditSeries(e.target.value)}
+                      placeholder="e.g. Anbiya ki kahaniyan"
+                      className="input-dark"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-sm font-medium text-slate-300">Episode</label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={editEpisode}
+                      onChange={(e) => setEditEpisode(e.target.value)}
+                      placeholder="1"
+                      className="input-dark"
+                    />
+                  </div>
+                </div>
                 <div>
                   <label className="mb-1.5 block text-sm font-medium text-slate-300">Tags (comma separated)</label>
                   <input value={editTags} onChange={(e) => setEditTags(e.target.value)} className="input-dark" />
@@ -1229,6 +1285,7 @@ export function MyVideos() {
                         tags: editTags.split(',').map((t) => t.trim()).filter(Boolean),
                       });
                       if (editVoice) updateVideoVoice(editingId, editVoice);
+                      updateVideoSeries(editingId, editSeries, editEpisode.trim() ? Number(editEpisode) : undefined);
                       updateVideoNotes(editingId, notesDraft.trim());
                       setVideos(loadVideos());
                       setEditingId(null);

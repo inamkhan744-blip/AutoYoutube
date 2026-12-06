@@ -181,6 +181,9 @@ export interface StoredVideo {
   visualStyle: VisualStyle;
   // Short punchy hook written on the thumbnail (Urdu or English).
   thumbText?: string;
+  // Optional series grouping (episode numbers keep a channel's seasons tidy).
+  series?: string;
+  episode?: number;
   script: string;
   favorite?: boolean;
   notes?: string;
@@ -333,6 +336,8 @@ export function normalizeVideos(list: Partial<StoredVideo>[]): StoredVideo[] {
       aspectRatio: (v.aspectRatio === '9:16' ? '9:16' : '16:9'),
       visualStyle: visualStyleOption(v.visualStyle).id,
       thumbText: typeof v.thumbText === 'string' ? v.thumbText : '',
+      series: typeof v.series === 'string' && v.series.trim() ? v.series.trim() : undefined,
+      episode: typeof v.episode === 'number' && Number.isFinite(v.episode) ? v.episode : undefined,
       script: cleanScript(v.script),
       favorite: v.favorite === true,
       notes: typeof v.notes === 'string' ? v.notes : '',
@@ -409,6 +414,66 @@ export function updateVideoVoice(id: string, voice: string): boolean {
 
 export function updateVideoVisualStyle(id: string, visualStyle: VisualStyle): boolean {
   return saveVideos(loadVideos().map((v) => (v.id === id ? { ...v, visualStyle } : v)));
+}
+
+export function updateVideoSeries(id: string, series: string, episode?: number): boolean {
+  return saveVideos(
+    loadVideos().map((v) =>
+      v.id === id ? { ...v, series: series.trim() || undefined, episode: episode && episode > 0 ? episode : undefined } : v,
+    ),
+  );
+}
+
+/** Cut a narration down to roughly a minute, ending on a whole sentence. */
+export function shortenScript(script: string, maxWords = 140): string {
+  const normalized = script.replace(/\s+/g, ' ').trim();
+  if (!normalized) return '';
+  const sentences = normalized.match(/[^۔؟!.]+[۔؟!.]+|[^۔؟!.]+$/g) ?? [normalized];
+  const picked: string[] = [];
+  let words = 0;
+  for (const raw of sentences) {
+    const sentence = raw.trim();
+    if (!sentence) continue;
+    const count = sentence.split(' ').filter(Boolean).length;
+    if (words > 0 && words + count > maxWords) break;
+    picked.push(sentence);
+    words += count;
+    if (words >= maxWords) break;
+  }
+  return picked.join(' ').trim() || normalized;
+}
+
+/** Create a vertical ~60 second Short from an existing video's opening beats. */
+export function createShort(id: string): StoredVideo | null {
+  const videos = loadVideos();
+  const source = videos.find((v) => v.id === id);
+  if (!source) return null;
+  const shortScript = shortenScript(source.script);
+  if (!shortScript) return null;
+  const baseTitle = (source.youtubeTitle || source.title).replace(/\s*#shorts\s*$/i, '').trim();
+  const short: StoredVideo = {
+    ...source,
+    id: `v_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    title: `${source.title} (Short)`,
+    youtubeTitle: `${baseTitle.slice(0, 90)} #Shorts`,
+    script: shortScript,
+    aspectRatio: '9:16',
+    createdAt: new Date().toISOString(),
+    status: 'Pending',
+    favorite: false,
+    notes: '',
+    episode: undefined,
+    renderRunId: undefined,
+    renderRunUrl: undefined,
+    renderStatus: undefined,
+    renderConclusion: undefined,
+    renderStartedAt: undefined,
+    renderUpdatedAt: undefined,
+    renderProgress: undefined,
+    youtubeUrl: undefined,
+  };
+  videos.unshift(short);
+  return saveVideos(videos) ? short : null;
 }
 
 /** Remove one video from the library (frees browser storage). */
