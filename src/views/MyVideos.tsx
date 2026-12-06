@@ -335,10 +335,24 @@ export function MyVideos() {
       setMessage('Add a GitHub personal access token in Settings first.');
       return;
     }
+    // Preflight: catch the mistakes that make a cloud render fail after the
+    // wait, while the fix is still one click away.
+    if (!video.script.trim()) {
+      setMessage('This video has no narration script, so the render would produce a silent video. Regenerate or paste a script first.');
+      return;
+    }
     if (video.clips.length === 0 && !settings.aiScenesEnabled) {
       setMessage(
         'This video has no footage clips and AI Scene Visuals are off, so the render would fail. Turn on AI Scene Visuals in Settings, or regenerate the video.',
       );
+      return;
+    }
+    if (!video.voice.trim()) {
+      setMessage('This video has no voice selected. Open it with the pencil (Edit) button and pick a voice.');
+      return;
+    }
+    if (settings.musicEnabled && !settings.musicUrl.trim()) {
+      setMessage('Background music is turned on but no music URL is set. Add a music link in Settings, or turn the music off.');
       return;
     }
     setRenderingId(video.id);

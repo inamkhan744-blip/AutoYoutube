@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Check, AlertTriangle, Cpu, RefreshCw, Loader2, Cloud, Link2, Mic, Palette, Sparkles } from 'lucide-react';
+import { Check, AlertTriangle, Cpu, RefreshCw, Loader2, Cloud, Link2, Mic, Palette, Sparkles, Download, Upload, HardDrive } from 'lucide-react';
 import { parseRepo, getRepoInfo } from '@/lib/github';
 import { Toggle } from '@/components/ui';
-import { loadSettings, saveSettings, GEMINI_MODELS, EDGE_TTS_VOICES, loadUsage } from '@/lib/storage';
+import { loadSettings, saveSettings, loadVideos, GEMINI_MODELS, EDGE_TTS_VOICES, loadUsage } from '@/lib/storage';
+import { buildBackup, backupFileName, restoreBackup, autotubeStorageBytes } from '@/lib/backup';
 import type { AppSettings } from '@/lib/storage';
 
 interface FieldProps {
@@ -37,6 +38,57 @@ function Field({ label, hint, value, onChange, placeholder, type = 'text', actio
   );
 }
 
+interface SecretFieldProps {
+  label: string;
+  hint?: string;
+  value: string;
+  onChange: (v: string) => void;
+  placeholder: string;
+  action?: ReactNode;
+}
+
+// API keys are masked by default and can be cleared without editing the field.
+function SecretField({ label, hint, value, onChange, placeholder, action }: SecretFieldProps) {
+  const [visible, setVisible] = useState(false);
+  const hasValue = value.length > 0;
+  return (
+    <div>
+      <div className="mb-1.5 flex items-center justify-between gap-3">
+        <label className="block text-sm font-medium text-slate-300">{label}</label>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {action}
+          <button
+            type="button"
+            onClick={() => setVisible((v) => !v)}
+            className="btn-ghost !px-2 !py-1 text-xs"
+          >
+            {visible ? 'Hide' : 'Show'}
+          </button>
+          {hasValue && (
+            <button
+              type="button"
+              onClick={() => onChange('')}
+              className="btn-ghost !px-2 !py-1 text-xs"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      </div>
+      <input
+        type={visible ? 'text' : 'password'}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        className="input-dark font-mono text-xs sm:text-sm"
+        autoComplete="off"
+        spellCheck={false}
+      />
+      {hint && <p className="mt-1.5 text-xs text-slate-500">{hint}</p>}
+    </div>
+  );
+}
+
 interface GeminiModelOption {
   id: string;
   label: string;
@@ -49,6 +101,48 @@ export function Settings() {
   const [fetchingModels, setFetchingModels] = useState(false);
   const [testingGh, setTestingGh] = useState(false);
   const [ghTestMsg, setGhTestMsg] = useState('');
+
+  // Backup & restore
+  const [includeSecrets, setIncludeSecrets] = useState(false);
+  const [backupMsg, setBackupMsg] = useState('');
+  const [backupStats, setBackupStats] = useState(() => ({
+    videos: loadVideos().length,
+    bytes: autotubeStorageBytes(),
+  }));
+  const backupFileRef = useRef<HTMLInputElement>(null);
+
+  const downloadBackup = () => {
+    try {
+      const blob = new Blob([buildBackup(includeSecrets)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = backupFileName();
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 2000);
+      setBackupMsg('Backup downloaded. Keep the file somewhere safe.');
+    } catch {
+      setBackupMsg('Could not create the backup file.');
+    }
+  };
+
+  const handleRestoreFile = async (file: File) => {
+    try {
+      const result = restoreBackup(await file.text());
+      setBackupMsg(result.message);
+      if (result.ok) {
+        setSettings(loadSettings());
+        setBackupStats({ videos: loadVideos().length, bytes: autotubeStorageBytes() });
+        window.dispatchEvent(new Event('autotube:settings'));
+      }
+    } catch {
+      setBackupMsg('Could not read that file. Choose an AutoTube backup (.json).');
+    } finally {
+      if (backupFileRef.current) backupFileRef.current.value = '';
+    }
+  };
 
   const set = <K extends keyof AppSettings>(key: K, value: AppSettings[K]) =>
     setSettings((s) => ({ ...s, [key]: value }));
@@ -160,7 +254,7 @@ export function Settings() {
           </div>
         </div>
         <div className="space-y-5">
-          <Field
+          <SecretField
             label="Gemini API Key"
             hint="Writes your scripts. Get a free key at aistudio.google.com/apikey"
             value={settings.geminiKey}
@@ -182,14 +276,14 @@ export function Settings() {
               </button>
             }
           />
-          <Field
+          <SecretField
             label="Pixabay API Key"
             hint="Fetches stock footage. Get a free key at pixabay.com/api/documentation"
             value={settings.pixabayKey}
             onChange={(v) => set('pixabayKey', v)}
             placeholder="Your Pixabay API key"
           />
-          <Field
+          <SecretField
             label="Pexels API Key (optional)"
             hint="Free, no card: adds real HD/4K cinematic b-roll. Get a key at pexels.com/api"
             value={settings.pexelsKey}
@@ -258,13 +352,12 @@ export function Settings() {
             onChange={(v) => set('githubRepo', v)}
             placeholder="owner/repo"
           />
-          <Field
+          <SecretField
             label="Personal Access Token"
             hint="GitHub → Settings → Developer settings → Personal access tokens (classic), scope: workflow. Stored in this browser only."
             value={settings.githubToken}
             onChange={(v) => set('githubToken', v)}
             placeholder="ghp_..."
-            type="password"
           />
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
             <Field
@@ -349,6 +442,61 @@ export function Settings() {
             </div>
           );
         })()}
+      </section>
+
+      {/* Backup & restore */}
+      <section className="card p-6">
+        <div className="mb-4 flex items-center gap-3">
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-500/20 bg-emerald-500/10">
+            <HardDrive className="h-[18px] w-[18px] text-emerald-400" />
+          </span>
+          <div>
+            <h2 className="text-sm font-semibold text-white">Backup &amp; Restore</h2>
+            <p className="text-xs text-slate-500">Your videos and calendar live only in this browser.</p>
+          </div>
+        </div>
+        <div className="space-y-4">
+          <p className="text-xs leading-relaxed text-slate-400">
+            Download a backup before clearing browser data, switching phones or reinstalling. Restoring merges the file
+            into what you have now and never deletes existing videos.
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={downloadBackup} className="btn-ghost !px-3 !py-1.5 text-xs">
+              <Download className="h-3.5 w-3.5" /> Download backup
+            </button>
+            <button
+              type="button"
+              onClick={() => backupFileRef.current?.click()}
+              className="btn-ghost !px-3 !py-1.5 text-xs"
+            >
+              <Upload className="h-3.5 w-3.5" /> Restore backup
+            </button>
+            <input
+              ref={backupFileRef}
+              type="file"
+              accept="application/json,.json"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void handleRestoreFile(file);
+              }}
+            />
+            <label className="flex items-center gap-2 text-xs text-slate-400">
+              <input
+                type="checkbox"
+                checked={includeSecrets}
+                onChange={(e) => setIncludeSecrets(e.target.checked)}
+                className="h-3.5 w-3.5 accent-emerald-500"
+              />
+              Include API keys in the file
+            </label>
+          </div>
+          <p className="text-xs text-slate-500">
+            {backupStats.videos} videos · {(backupStats.bytes / 1024).toFixed(0)} KB used in this browser
+            {backupStats.bytes > 3.5 * 1024 * 1024 && ' · almost full, download a backup and remove old videos'}
+          </p>
+          {backupMsg && <p className="text-xs text-emerald-300">{backupMsg}</p>}
+        </div>
       </section>
 
       {/* Background music */}

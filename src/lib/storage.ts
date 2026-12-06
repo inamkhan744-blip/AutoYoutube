@@ -307,7 +307,15 @@ export function loadVideos(): StoredVideo[] {
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     // Older saved videos predate the SEO metadata / voice fields.
-    return parsed.map((v: Partial<StoredVideo>) => ({
+    return normalizeVideos(parsed);
+  } catch {
+    return [];
+  }
+}
+
+/** Fill in fields that older, imported or hand-edited records may be missing. */
+export function normalizeVideos(list: Partial<StoredVideo>[]): StoredVideo[] {
+  return list.map((v: Partial<StoredVideo>) => ({
       ...v,
       // Older or hand-edited records may miss required fields; the UI slices
       // ids, dates and statuses, so fill them in instead of crashing.
@@ -338,9 +346,6 @@ export function loadVideos(): StoredVideo[] {
       renderProgress: typeof v.renderProgress === 'number' ? v.renderProgress : undefined,
       youtubeUrl: typeof v.youtubeUrl === 'string' ? v.youtubeUrl : undefined,
     })) as StoredVideo[];
-  } catch {
-    return [];
-  }
 }
 
 // Browser storage has a hard quota (usually ~5 MB). Saving can fail once
